@@ -2,6 +2,18 @@
 
 All notable changes to TextSweeper will be documented in this file.
 
+## Unreleased
+
+- Use one clock reading, including the hour, to seed the first reveal.
+- Preserve flags in flood reveals, keep setup messages in the sidebar, and restore digits when redrawing the bottom row.
+- Preserve flood-fill and custom-input branch targets during release packing.
+- Validate hex bytes and ignore assembly comments in the DATA converter.
+- Pin the Model 100 CLI and add ROM regression fixtures for the packed artifacts.
+
+## 2.7.5 (2025-12-28)
+
+- Build release artifacts with the shared Model 100 CLI workflow.
+
 ## [2.7.4] - 2025-12-06
 
 ### Added

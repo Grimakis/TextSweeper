@@ -1,0 +1,68 @@
+[[basic]]
+name = "corner mine increments its clipped neighborhood"
+sections = [[4600, 4660], [50000, 52010]]
+entry = 4600
+return_after = 4660
+setup = [
+    "GOSUB 50000",
+    "DIM S%(31,7,2),MI%(1,1):MN%=1",
+    "MI%(0,0)=0:MI%(0,1)=0",
+]
+
+[basic.adjacency]
+default = 0
+cells = [[0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]]
+
+[[basic]]
+name = "midnight seed"
+sections = [[4020, 4030]]
+entry = 4020
+return_after = 4030
+clock = 0
+clock_reads = 1
+checks = ['TM$="00:00:00"', "SE=-10000"]
+
+[[basic]]
+name = "changing the hour changes the seed"
+sections = [[4020, 4030]]
+entry = 4020
+return_after = 4030
+clock = 3600
+clock_reads = 1
+checks = ['TM$="01:00:00"', "SE=-13600"]
+
+[[basic]]
+name = "clock fields are weighted separately"
+sections = [[4020, 4030]]
+entry = 4020
+return_after = 4030
+clock = 48296
+clock_reads = 1
+checks = ['TM$="13:24:56"', "SE=-58296"]
+
+[[basic]]
+name = "last second of day seed"
+sections = [[4020, 4030]]
+entry = 4020
+return_after = 4030
+clock = 86399
+clock_reads = 1
+checks = ['TM$="23:59:59"', "SE=-96399"]
+
+[[basic]]
+name = "sidebar replaces a longer remaining count"
+sections = [[17300, 17300]]
+entry = 17300
+setup = ['YO%=40:H$="  [H]elp":MC%=100:GOSUB 17300:MC%=9']
+screen = [{ row = 5, column = 32, text = "     9  " }]
+
+[[basic]]
+name = "bottom row draws flags, blanks, hidden cells and cached digits"
+sections = [[18000, 18040], [24000, 24000]]
+entry = 18000
+setup = [
+    "DIM S%(31,7,2):YO%=40",
+    "S%(0,7,1)=1:S%(1,7,0)=2:S%(1,7,1)=32",
+    "S%(2,7,0)=2:S%(2,7,1)=56:S%(2,7,2)=8",
+]
+screen = [{ row = 7, column = 0, bytes = [255, 32, 56, 239] }]

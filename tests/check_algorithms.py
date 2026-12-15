@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""Unit tests for the TextSweeper BASIC algorithms and shipped 8085 routines."""
+
+import argparse
+import struct
+import tomllib
+import unittest
+from pathlib import Path
+
+from algorithm_harness import SOURCE, AlgorithmHarness
+from check_model100 import CELLS, FLAG, HEIGHT, WIDTH, neighbors
+
+TILES = tuple((x, y) for y in range(HEIGHT) for x in range(WIDTH))
+LOADER = (50000, 52010)
+CODE = 0xa000
+BUFFER = 0xb100
+RESULT = 0xb400
+ALTLCD = 0xfcc0
+LCD = 0xfe00
+LCD_BYTES = 320
+
+
+def count_neighbors(mines):
+    return tuple(len(mines & neighbors(x, y)) for x, y in TILES)
+
+
+def board_setup(mines, *, start, flags=(), revealed=()):
+    counts = count_neighbors(mines)
+    x, y = start
+    setup = [
+        "GOSUB 50000:AL%=-832:YO%=40",
+        f"DIM S%(31,7,2),MI%({len(mines) - 1},1),ME$(1)",
+        f'MN%={len(mines)}:MC%={CELLS-len(mines)-len(revealed)}:ME$(1)="   LOSE!"',
+        f"X={x}:Y={y}",
+    ]
+    for index, (x, y) in enumerate(sorted(mines)):
+        setup.append(f"S%({x},{y},0)=1:MI%({index},0)={x}:MI%({index},1)={y}")
+    for (x, y), count in zip(TILES, counts, strict=True):
+        if count:
+            setup.append(f"S%({x},{y},2)={count}")
+    for x, y in flags:
+        setup.append(f"S%({x},{y},1)=1")
+    for x, y in revealed:
+        count = counts[y * WIDTH + x]
+        setup.append(f"S%({x},{y},0)=2:S%({x},{y},1)={48 + count if count else 32}")
+    return setup
+
+
+def flood_oracle(mines, flags, revealed, start):
+    """Find the safe cells reachable through blank tiles, with numbered borders."""
+    counts = count_neighbors(mines)
+    flags = set(flags)
+    opened = set(revealed)
+    frontier = set(start) - flags - opened
+    while frontier:
+        x, y = frontier.pop()
+        if (x, y) in opened:
+            continue
+        opened.add((x, y))
+        if not counts[y * WIDTH + x]:
+            frontier.update(neighbors(x, y) - opened - flags)
+    return opened
+
+
+class BasicAlgorithmTests(unittest.TestCase):
+    def test_declarative_fixtures(self):
+        fixtures = tomllib.loads(Path(__file__).with_name("algorithm_fixtures.toml").read_text())
+        for fixture in fixtures["basic"]:
+            with self.subTest(name=fixture["name"]):
+                snapshot = HARNESS.basic(
+                    fixture["sections"], fixture["entry"], setup=fixture.get("setup", ()),
+                    checks=fixture.get("checks", ()), return_after=fixture.get("return_after"),
+                    clock=fixture.get("clock", 0),
+                )
+                if "adjacency" in fixture:
+                    adjacency = fixture["adjacency"]
+                    expected = [adjacency["default"]] * CELLS
+                    for x, y, count in adjacency["cells"]:
+                        expected[y * WIDTH + x] = count
+                    self.assertEqual(snapshot.board[2 * CELLS :], tuple(expected))
+                if "clock_reads" in fixture:
+                    self.assertEqual(snapshot.clock_reads, fixture["clock_reads"])
+                for expected in fixture.get("screen", ()):
+                    offset = expected["row"] * 40 + expected["column"]
+                    data = (expected["text"].encode("ascii") if "text" in expected
+                            else bytes(expected["bytes"]))
+                    self.assertEqual(snapshot.screen[offset : offset + len(data)], data)
+
+    def test_adjacency_at_edges_and_in_dense_block(self):
+        mines = {(31, 0), (0, 7), (1, 7)} | {
+            (x, y) for y in range(2, 5) for x in range(15, 18)
+        }
+        setup = [f"GOSUB 50000:DIM S%(31,7,2),MI%({len(mines) - 1},1):MN%={len(mines)}"]
+        setup += [
+            f"MI%({index},0)={x}:MI%({index},1)={y}"
+            for index, (x, y) in enumerate(sorted(mines))
+        ]
+        snapshot = HARNESS.basic(
+            [(4600, 4660), LOADER], 4600, setup=setup, return_after=4660
+        )
+        self.assertEqual(snapshot.board[2 * CELLS :], count_neighbors(mines))
+        self.assertEqual(snapshot.field(16, 3, 2), 9)
+        self.assertEqual(snapshot.board[:2 * CELLS], (0,) * (2 * CELLS))
+
+    def test_mine_generation_excludes_start_and_is_repeatable(self):
+        for x, y, mines, clock in ((0, 0, 10, 0), (31, 3, 52, 3600), (16, 3, 217, 86399)):
+            with self.subTest(start=(x, y), mines=mines, clock=clock):
+                setup = [
+                    "GOSUB 50000",
+                    f"DIM S%(31,7,2),MI%({mines - 1},1):X={x}:Y={y}:MN%={mines}",
+                ]
+                first, repeated = (
+                    HARNESS.basic(
+                        [(4010, 4200), LOADER], 4010, setup=setup, clock=clock,
+                        checks=(f"J%={mines + len(neighbors(x, y))}", "M=1"),
+                        return_after=4200,
+                    )
+                    for _ in range(2)
+                )
+                self.assertEqual(first.clock_reads, 1)
+                self.assertEqual(first.board, repeated.board)
+                self.assertEqual(len(first.mines), mines)
+                self.assertFalse(first.mines & neighbors(x, y))
+                self.assertEqual(first.board[CELLS:], (0,) * (2 * CELLS))
+
+    def run_reveal(self, mines, start, *, flags=(), revealed=(), checks=()):
+        return HARNESS.basic(
+            [(3200, 3200), (5000, 8160), (12000, 12000), (17000, 17050), LOADER],
+            5000,
+            setup=board_setup(mines, start=start, flags=flags, revealed=revealed),
+            exits={2915: "QE%=1", 3000: "QE%=0", 12200: "QE%=2"},
+            checks=checks,
+        )
+
+    def assert_reveal(self, snapshot, mines, flags, opened):
+        counts = count_neighbors(mines)
+        for (x, y), count in zip(TILES, counts, strict=True):
+            state = 1 if (x, y) in mines else 2 if (x, y) in opened else 0
+            display = (48 + count if count else 32) if state == 2 else int((x, y) in flags)
+            self.assertEqual(snapshot.field(x, y, 0), state, (x, y))
+            self.assertEqual(snapshot.field(x, y, 1), display, (x, y))
+            self.assertEqual(snapshot.field(x, y, 2), count, (x, y))
+
+    def test_blank_flood_respects_flags_and_counts_each_tile_once(self):
+        mines = {(20, 0), (20, 4), (20, 7), (31, 7)}
+        start = (1, 1)
+        flags = {(0, 0), (0, 1), (20, 0)}
+        revealed = {(2, 2)}
+        opened = flood_oracle(mines, flags, revealed, [start])
+        remaining = CELLS - len(mines) - len(opened)
+        snapshot = self.run_reveal(
+            mines, start, flags=flags, revealed=revealed,
+            checks=(f"MC%={remaining}", "W%=0", "QE%=1"),
+        )
+        self.assert_reveal(snapshot, mines, flags, opened)
+
+    def test_numbered_reveal_opens_only_one_tile(self):
+        mines = {(0, 0)}
+        start = (1, 1)
+        snapshot = self.run_reveal(mines, start, checks=("MC%=254", "W%=0", "QE%=1"))
+        self.assert_reveal(snapshot, mines, (), {start})
+
+    def test_direct_flagged_reveal_changes_nothing(self):
+        mines, start = {(2, 2)}, (0, 0)
+        snapshot = self.run_reveal(
+            mines, start, flags={start}, checks=("MC%=255", "W%=0", "QE%=0")
+        )
+        self.assert_reveal(snapshot, mines, {start}, ())
+
+    def test_revealing_an_open_blank_changes_nothing(self):
+        mines, start = {(2, 2)}, (0, 0)
+        snapshot = self.run_reveal(
+            mines, start, revealed={start}, checks=("MC%=254", "W%=0", "QE%=0")
+        )
+        self.assert_reveal(snapshot, mines, (), {start})
+
+    def test_revealing_a_mine_draws_the_loss_board(self):
+        mines = {(3, 1), (31, 7)}
+        snapshot = self.run_reveal(
+            mines, (3, 1), checks=('ME$(1)="   LOSE!"', "MC%=254", "QE%=2")
+        )
+        for tile in mines:
+            self.assertEqual(snapshot.char(*tile), ord("*"))
+
+    def test_revealing_the_last_safe_tile_dispatches_victory(self):
+        mines = {(0, 0), (31, 7)}
+        start = (1, 1)
+        revealed = set(TILES) - mines - {start}
+        snapshot = self.run_reveal(
+            mines, start, revealed=revealed, checks=('ME$(1)="    WIN!"', "MC%=0", "QE%=2")
+        )
+        self.assert_reveal(snapshot, mines, (), revealed | {start})
+
+    def test_chord_requires_exact_flag_count(self):
+        mines, start = {(0, 0)}, (1, 1)
+        for flags in (set(), {(0, 0), (0, 1)}):
+            with self.subTest(flags=flags):
+                snapshot = self.run_reveal(
+                    mines, start, flags=flags, revealed={start},
+                    checks=("MC%=254", "W%=0", "QE%=0"),
+                )
+                self.assert_reveal(snapshot, mines, flags, {start})
+
+    def test_chord_with_correct_flags_reveals_adjacent_safe_tiles(self):
+        mines, start = {(0, 0), (31, 7)}, (1, 1)
+        flags = {(0, 0), (30, 7)}
+        opened = flood_oracle(mines, flags, {start}, neighbors(*start))
+        remaining = CELLS - len(mines) - len(opened)
+        snapshot = self.run_reveal(
+            mines, start, flags=flags, revealed={start},
+            checks=(f"MC%={remaining}", "W%=0", "QE%=1"),
+        )
+        self.assert_reveal(snapshot, mines, flags, opened)
+
+    def test_chord_with_equal_misplaced_flags_triggers_loss(self):
+        mines, start = {(0, 0)}, (1, 1)
+        snapshot = self.run_reveal(
+            mines, start, flags={(1, 0)}, revealed={start},
+            checks=('ME$(1)="   LOSE!"', "QE%=2", "S%(1,0,1)=1"),
+        )
+        self.assertEqual(snapshot.char(0, 0), ord("*"))
+
+    def test_flag_toggle_ignores_revealed_cells(self):
+        for state, display, expected in ((0, 0, 1), (0, 1, 0), (2, 49, 49)):
+            with self.subTest(state=state, display=display):
+                HARNESS.basic(
+                    [(3600, 3620)], 3600,
+                    setup=("DIM S%(31,7,2)", f"S%(0,0,0)={state}:S%(0,0,1)={display}"),
+                    exits={3000: "QE%=1"},
+                    checks=(f"S%(0,0,1)={expected}", f"S%(0,0,0)={state}", "QE%=1"),
+                )
+
+    def test_cursor_moves_and_clamps_at_board_edges(self):
+        for line, initial, expected in (
+            (3500, (30, 3), (31, 3)), (3500, (31, 3), (31, 3)),
+            (3520, (1, 3), (0, 3)), (3520, (0, 3), (0, 3)),
+            (3540, (16, 6), (16, 7)), (3540, (16, 7), (16, 7)),
+            (3560, (16, 1), (16, 0)), (3560, (16, 0), (16, 0)),
+        ):
+            with self.subTest(line=line, initial=initial):
+                HARNESS.basic(
+                    [(line, line)], line, setup=(f"X={initial[0]}:Y={initial[1]}",),
+                    exits={3000: "QE%=1"}, checks=(f"X={expected[0]}", f"Y={expected[1]}"),
+                )
+
+    def test_preset_and_custom_difficulty_bounds(self):
+        for preset, count in enumerate((30, 46, 52, 36), 1):
+            with self.subTest(preset=preset):
+                HARNESS.basic(
+                    [(14130, 14130), (15100, 15100)], 14130, setup=(f"N%={preset}",),
+                    exits={15101: "QE%=1"}, checks=(f"MN%={count}", f"MC%={CELLS-count}"),
+                )
+        for count in (9, 10, 217, 218):
+            with self.subTest(custom=count):
+                accepted = 10 <= count <= 217
+                HARNESS.basic(
+                    [(14300, 14300), (15100, 15100)], 14300, setup=(f"MN%={count}",),
+                    exits={14250: "QE%=0", 15101: "QE%=1"},
+                    checks=(f"QE%={int(accepted)}", f"MC%={CELLS-count if accepted else 0}"),
+                )
+
+    def test_confirmation_ignores_other_keys(self):
+        for keys, expected in (("xY", 1), ("xN", 0)):
+            with self.subTest(keys=keys):
+                HARNESS.basic(
+                    [(20000, 20040), (24000, 24000)], 20000, keys=keys,
+                    setup=("YN%=2",), checks=(f"YN%={expected}",),
+                )
+
+
+class AssemblyAlgorithmTests(unittest.TestCase):
+    def test_calculate_bounds_for_every_coordinate(self):
+        code = HARNESS.machine_code(50000)
+        for x, y in TILES:
+            with self.subTest(x=x, y=y):
+                original = bytes((0x5a, x, y, 0, 0, 0, 0, 0xa5))
+                ram = HARNESS.assembly(code, hl=BUFFER, memory=((BUFFER - 1, original),))
+                expected = bytes((
+                    0x5a, x, y, max(0, x - 1), min(31, x + 1),
+                    max(0, y - 1), min(7, y + 1), 0xa5,
+                ))
+                self.assertEqual(ram[BUFFER - 1 : BUFFER + 7], expected)
+
+    def test_generate_tile_array_at_two_code_addresses(self):
+        for entry in (CODE, CODE + 0x100):
+            with self.subTest(entry=hex(entry)):
+                code = HARNESS.machine_code(51000)
+                # BASIC 4013 patches both branch operands with VARPTR(MG%(3)).
+                for offset in (14, 22):
+                    struct.pack_into("<H", code, offset, entry + 6)
+                ram = HARNESS.assembly(
+                    code, entry=entry, hl=BUFFER,
+                    memory=((BUFFER - 1, b"\x5a" + bytes(512) + b"\xa5"),),
+                )
+                coordinates = bytes(value for tile in TILES for value in tile)
+                self.assertEqual(ram[BUFFER - 1 : BUFFER + 513], b"\x5a" + coordinates + b"\xa5")
+
+    def test_selector_returns_the_eligible_rank_without_mutating_the_pool(self):
+        masks = (
+            (set(), (0, 1, 254, 255)),
+            ({0, 1, 2, 32, 33, 34, 64, 65, 66}, range(247)),
+            (set(range(0, 256, 2)), (0, 1, 63, 127)),
+            (set(range(255)), (0,)),
+        )
+        code = HARNESS.machine_code(52000)
+        # BASIC 4066 patches the output pointer and the loop destination.
+        struct.pack_into("<H", code, 2, RESULT)
+        struct.pack_into("<H", code, 30, CODE + 8)
+        for excluded, ranks in masks:
+            pool = bytes(
+                value
+                for index, tile in enumerate(TILES)
+                for value in ((255, 255) if index in excluded else tile)
+            )
+            eligible = [index for index in range(CELLS) if index not in excluded]
+            for rank in ranks:
+                with self.subTest(excluded=len(excluded), rank=rank):
+                    ram = HARNESS.assembly(
+                        code, accumulator=rank, hl=BUFFER,
+                        memory=((BUFFER - 1, b"\x5a" + pool + b"\xa5"),
+                                (RESULT - 1, b"\x5a\x00\x00\xa5")),
+                    )
+                    self.assertEqual(struct.unpack_from("<H", ram, RESULT)[0], eligible[rank])
+                    self.assertEqual(ram[RESULT - 1], 0x5a)
+                    self.assertEqual(ram[RESULT + 2], 0xa5)
+                    self.assertEqual(ram[BUFFER - 1 : BUFFER + 513], b"\x5a" + pool + b"\xa5")
+
+    def test_lcd_copy_preserves_both_buffer_boundaries(self):
+        screen = bytes(index % 256 for index in range(LCD_BYTES))
+        ram = HARNESS.assembly(
+            HARNESS.machine_code(53000), entry=63211,
+            memory=((ALTLCD - 1, b"\x5a" + bytes(LCD_BYTES) + screen + b"\xa5"),),
+        )
+        self.assertEqual(ram[ALTLCD - 1 : LCD + LCD_BYTES + 1], b"\x5a" + screen * 2 + b"\xa5")
+
+    def test_alt_lcd_print_restores_all_rows_using_rom_output(self):
+        screen = b"".join(bytes((ord("A") + row,)) * 39 + bytes((ord("0") + row,))
+                          for row in range(8))
+        ram = HARNESS.assembly(
+            HARNESS.machine_code(54000), entry=63231, memory=((ALTLCD, screen),), lcd=True,
+        )
+        self.assertEqual(ram[LCD : LCD + LCD_BYTES], screen)
+        self.assertEqual(ram[ALTLCD : ALTLCD + LCD_BYTES], screen)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runner", type=Path)
+    parser.add_argument("rom", type=Path)
+    parser.add_argument("--source", type=Path, default=SOURCE, help="BASIC listing to test")
+    args, unittest_args = parser.parse_known_args()
+    HARNESS = AlgorithmHarness(args.runner, args.rom, args.source)
+    unittest.main(argv=[__file__, *unittest_args])

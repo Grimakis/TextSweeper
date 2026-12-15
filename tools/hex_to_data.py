@@ -22,17 +22,20 @@ import re
 
 def hex_to_data(hex_string):
     """Convert hex string to BASIC DATA statement."""
-    # Remove all non-hex characters except spaces
-    hex_string = re.sub(r'[^0-9a-fA-F\s]', '', hex_string)
-
-    # Split into hex bytes
-    hex_bytes = hex_string.split()
+    hex_bytes = [
+        token
+        for line in hex_string.splitlines()
+        for token in line.partition(';')[0].split()
+    ]
 
     if not hex_bytes:
         return None
 
-    # Convert to decimal
-    dec_values = [str(int(hx, 16)) for hx in hex_bytes]
+    dec_values = []
+    for token in hex_bytes:
+        if not re.fullmatch(r'[0-9a-fA-F]{1,2}', token):
+            raise ValueError(f"Invalid hex byte {token!r}")
+        dec_values.append(str(int(token, 16)))
 
     data_statement = f"DATA {','.join(dec_values)}"
 
@@ -50,7 +53,11 @@ def main():
         # Input from stdin
         hex_input = sys.stdin.read()
 
-    result = hex_to_data(hex_input)
+    try:
+        result = hex_to_data(hex_input)
+    except ValueError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
 
     if result:
         print(result['data_statement'])

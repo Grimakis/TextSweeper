@@ -14,7 +14,7 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Type:** Integer
 - **Purpose:** Mine Counter - tracks number of unrevealed non-mine cells remaining
 - **Initial Value:** `256 - MN%` (total cells minus mines)
-- **Range:** 0 to 226
+- **Range:** 0 to 246
 - **Used in:** Lines 5070, 15100, 17300, 3200
 - **Notes:** Decrements on each reveal; when `MC%=0`, player wins
 
@@ -67,15 +67,13 @@ This document describes all variables used in TextSweeper, their types, purposes
 ## Loop Counters & Temporary Variables
 
 ### `N`, `N%`
-- **Type:** Integer
-- **Purpose:** General-purpose loop counter
-- **Used in:** Multiple loops throughout program
-- **Scope:** Local to each loop
+- **Type:** Floating point for `N`, integer for `N%`
+- **Purpose:** Global loop counters. `N` also holds temporary addresses in flood fill.
 
 ### `C`
-- **Type:** Integer
-- **Purpose:** Adjacent mine count for current cell
-- **Range:** 0 to 8
+- **Type:** Floating point
+- **Purpose:** Adjacent mine count for the current safe cell, or mine-list index during the loss display
+- **Range:** 0 to 8 for a safe cell, 0 to `MN%-1` during the loss display
 - **Set in:** Line 6010
 - **Used in:** Lines 7160-7170 for display
 
@@ -120,9 +118,15 @@ This document describes all variables used in TextSweeper, their types, purposes
 ### `SE`
 - **Type:** Float
 - **Purpose:** Random seed from current time
-- **Calculation:** `(-3600*seconds) + (-60*minutes) - seconds`
+- **Calculation:** `-10000 - 3600*hours - 60*minutes - seconds`
+- **Range:** −10,000 through −96,399
 - **Set in:** Line 4020
 - **Used in:** Line 4030 for RND initialization
+
+### `TM$`
+- **Type:** String
+- **Purpose:** One `TIME$` reading in `HH:MM:SS` format for the first-reveal seed
+- **Used in:** Line 4020
 
 ### `DU`
 - **Type:** Float
@@ -191,7 +195,7 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Purpose:** Mine pool - available positions for mine placement
 - **Values:**
   - `-1` = Position excluded or already used
-  - `0-255` = Available position (encoded as Y*32+X)
+  - Available positions store X in the low byte and Y in the high byte
 - **Used in:** Lines 4017 (exclude cursor area), 4066 (mine selection), 4110 (mark used)
 
 ### `XY%(21)`
@@ -251,7 +255,7 @@ This document describes all variables used in TextSweeper, their types, purposes
 ### `VE$`
 - **Type:** String
 - **Purpose:** Version string
-- **Value:** "2.7.3"
+- **Value:** "2.7.5"
 - **Used in:** Line 14040 (title screen)
 
 ### `CN$`
@@ -297,7 +301,7 @@ This document describes all variables used in TextSweeper, their types, purposes
 ### `T%`
 - **Type:** Integer
 - **Purpose:** Temporary character code for display
-- **Used in:** Lines 18010-18030 (row redraw logic)
+- **Used in:** Lines 18010–18040. Revealed tiles use the cached character in `S%(X,Y,1)`.
 
 ### `A$`
 - **Type:** String

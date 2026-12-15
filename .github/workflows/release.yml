@@ -10,8 +10,9 @@ permissions:
 
 jobs:
   release:
-    uses: Grimakis/m100-release-workflow/.github/workflows/release.yml@v1
+    uses: Grimakis/m100-release-workflow/.github/workflows/release.yml@390d324bb965a0c66d3b9436a70b2bcd18581e42 # v1
     with:
+      cli-package: "@m100/cli@0.15.0"
       source: src/TSWEEP.DO
       ascii-name: TSWEEP.DO
       tokenized-name: TSWEEP.BA

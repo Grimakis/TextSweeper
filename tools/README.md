@@ -2,9 +2,57 @@
 
 Tools for packing and tokenizing BASIC code for TRS-80 Model 100/102 and Tandy 200 computers.
 
-> Tools are provided via the `tools/model100-basic-tools` git submodule. Use the scripts in `tools/model100-basic-tools/src/` for manual builds.
+## Build the release artifacts locally
 
-## Complete Workflow
+The release workflow uses `@m100/cli@0.15.0`. Run the same build steps from the repository root with a Node.js 20 installation. The tokenized Model 100 artifact uses base address `8001`.
+
+```sh
+work=$(mktemp -d)
+m100() { npm exec --yes --package="@m100/cli@${TEXTSWEEPER_CLI_VERSION:-0.15.0}" -- m100 "$@"; }
+source_file=src/TSWEEP.DO
+
+m100 lint "$source_file"
+m100 squash "$source_file" --out "$work/squash.DO"
+m100 renumber "$work/squash.DO" --start 1 --increment 1 --out "$work/renumber.DO"
+m100 pack "$work/renumber.DO" --out "$work/pack.DO"
+m100 renumber "$work/pack.DO" --start 1 --increment 1 --out "$work/TSWEEP.DO"
+m100 lint "$work/TSWEEP.DO"
+m100 tokenize "$work/TSWEEP.DO" --out "$work/TSWEEP.BA" --base 8001
+```
+
+To reproduce v2.7.5, export `TEXTSWEEPER_CLI_VERSION=0.9.7` and build the source from that tag with the same commands. The published `TSWEEP.DO` and `TSWEEP.BA` match SHA-256 hashes `2b6630837b012276a510dd1f6b527a57ba6c8845b690c279c711143e658b21cd` and `5aa1df2103eab293b31daa5ee362d54872535523b408f61674fe62a3bc52e6e2`, respectively. The reusable workflow is pinned to a commit and currently calls its build action through the upstream `v1` tag. [Published v2.7.5 release](https://github.com/Grimakis/TextSweeper/releases/tag/v2.7.5)
+
+## Run Model 100 regression tests
+
+Use VirtualT revision `8cea0d1` and a 32 KiB Model 100 ROM image. The fixtures were verified with `M100rom.bin` SHA-256 `b09d6363c6dd01d785e9ae113d38c65f81e41023e6d1fbb6cb3cbd034e39bec3`. Set `virtualt` to the checkout path and `rom` to the ROM image path. Run from the repository root after building the artifacts above. [VirtualT source](https://github.com/Grimakis/VirtualT/tree/8cea0d1f12d8ec5f658574ad382966525ec00750)
+
+```sh
+cc -O2 -fsigned-char -I "$virtualt/src" tests/model100_rom.c \
+  "$virtualt/src/doins.c" -o "$work/model100-rom"
+python3 tests/check_model100.py "$work/model100-rom" "$rom" \
+  "$work/TSWEEP.DO" "$work/TSWEEP.BA"
+python3 -B -m unittest discover -s tests
+```
+
+The runner enters the packed `.DO` through the ROM's BASIC line editor and loads the `.BA` in BASIC memory. It injects a clock and keyboard events and reads the screen and board from memory. The printed first-reveal cycle totals span the reveal keypress through the next keyboard poll and include mine placement, adjacency counting, and rendering. The six clock inputs, in seconds after midnight, are 0, 1, 3599, 3600, 45296, and 86399.
+
+### Run the algorithm unit tests
+
+Use Python 3.11 or later and the same compiled ROM runner. This suite runs from the numbered BASIC source and needs no packed build.
+
+```sh
+python3 -B tests/check_algorithms.py "$work/model100-rom" "$rom" -v
+```
+
+The [BASIC fixture definitions](../tests/algorithm_fixtures.toml) select inclusive source-line ranges and specify the input state and expected result. `entry` names the routine's first line. `return_after` adds a `RETURN` to the temporary program for routines that normally fall through. The [Python tests](../tests/check_algorithms.py) also use exit-line stubs to observe where gameplay branches go. Use `--source path/to/TSWEEP.DO` to run the same tests on another revision.
+
+The BASIC cases cover the clock seed, mine placement, adjacency, reveal and flood fill, chording, the flag toggle, cursor bounds, difficulty selection, victory and loss, confirmation input, and sidebar and bottom-row redraws. The assembly cases execute all five embedded `DATA` routines. They check every board coordinate, the generated tile pool, the selector's eligible ranks, and both LCD buffer operations. The tests apply the same address patches as the game to the relocatable routines. The standalone `.ASM` files still need a separate source-to-`DATA` comparison.
+
+## Legacy Python build
+
+The `tools/model100-basic-tools` Git submodule supplies the Python packer and tokenizer described below.
+
+### Complete workflow
 
 ```
 Source Code (.BASIC)
@@ -165,8 +213,9 @@ CALL VARPTR(FC%(0))
 
 ## Notes
 
-- The tool strips comments and formatting - only hex bytes are processed
+- A semicolon starts a comment that runs to the end of the line
 - Hex bytes can be separated by spaces, tabs, or newlines
+- Each token must contain one or two hex digits
 - Input is case-insensitive
 - Labels and symbolic references must be resolved before conversion (done by the assembler)
 

@@ -2,7 +2,7 @@
 
 An implementation of Minesweeper for the TRS-80 Model 100 in BASIC with 8085 assembly subroutines for performance optimization.
 
-[![Version](https://img.shields.io/badge/version-2.7.4-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.7.5-blue.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-Freeware-green.svg)](LICENSE)
 
 ## Overview
@@ -13,7 +13,7 @@ TextSweeper brings the classic Minesweeper game to the TRS-80 Model 100 and comp
 
 - **Multiple difficulty levels**: Easy, Medium, Hard, Classic, and Custom (10-217 mines)
 - **Chord reveal**: Click a satisfied tile to reveal all adjacent tiles automatically
-- **Hardware optimization**: Assembly subroutines for mine generation and flood-fill operations
+- **Hardware optimization**: Assembly subroutines for mine generation and boundary calculations
 - **Multi-platform support**: Works on Model 100, 102, 200, and DVI
 - **Responsive controls**: WASD or arrow keys, with configurable flag placement
 
@@ -69,13 +69,13 @@ Performance-critical routines written in 8085 assembly:
 - **`LICENSE`** - Freeware license terms
 
 ### Tools
-- **`tools/model100-basic-tools/`** - Git submodule with the shared packer/tokenizer utilities
-- **`tools/Assembly_tester.ipynb`** - Python utility to convert assembled hex to decimal for DATA statements
+- **`tools/model100-basic-tools/`** - Git submodule with the legacy Python packer and tokenizer
+- **`tools/hex_to_data.py`** - Converts assembled hex to BASIC DATA statements
 - **`.github/workflows/release.yml`** - Release workflow that packages and attaches artifacts to GitHub Releases
 
 ### Build & Release
 - Release artifacts are built via the shared GitHub release workflow on `v*` tags.
-- The workflow builds via the Model 100 CLI and attaches the `dist/` artifacts to the GitHub Release.
+- The workflow attaches the `dist/` artifacts to the GitHub Release. The [development tools guide](tools/README.md) covers local builds and Model 100 regression tests.
 
 ## Installation
 
@@ -92,7 +92,7 @@ Performance-critical routines written in 8085 assembly:
 ## Development
 
 ### Assembly Integration
-Assembly subroutines are stored as DATA statements in the BASIC code and loaded into memory at runtime. The `tools/Assembly_tester.ipynb` notebook converts assembled machine code to decimal format for embedding in BASIC.
+Assembly subroutines are stored as DATA statements in the BASIC code and loaded into memory at runtime. Use `tools/hex_to_data.py` to convert assembled machine code to decimal for embedding in BASIC.
 
 ### Memory Layout
 - **Screen buffer**: ALTLCD at -832 (M100/102) or -2128 (M200)
@@ -112,7 +112,7 @@ Version 2.7.4 includes optimizations:
 
 See [CHANGELOG.md](CHANGELOG.md) for detailed version history.
 
-**Current Version**: 2.7.4 (December 2025)
+**Current version** · 2.7.5 (December 2025)
 
 ## License
 

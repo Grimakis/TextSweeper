@@ -11,6 +11,7 @@
 enum {
     ROM_SIZE = 0x8000, PROGRAM = 0x8001,
     BASIC_MENU = 0x585a, BASIC_ENTRY = 0x6c49, BASIC_ERROR = 0x04c5,
+    BASIC_LINE_DISPATCH = 0x083a, BASIC_LINE_NUMBER = 0xf67a,
     WAIT_KEY = 0x12cb, INKEY = 0x4bea, INKEY_RETURN = 0x4bf5,
     LCD = 0xfe00, LCD_LENGTH = 320, HELP_LABEL = LCD + 7 * 40 + 35,
     KEY_COUNT = 0xffaa, KEY_BUFFER = 0xffab, SPECIAL_KEY = 0xffeb,
@@ -25,6 +26,8 @@ static const int gRamBottom = ROM_SIZE;
 static uchar gBaseMemory[65536], ports[256];
 static uint64_t cycle_delta;
 static unsigned time_reads;
+static unsigned setup_line, reveal_line;
+static uint64_t setup_start, reveal_start;
 
 static unsigned read_word(unsigned address) {
     return gBaseMemory[address] | (gBaseMemory[address + 1] << 8);
@@ -56,6 +59,11 @@ static uchar inport(uchar port) {
 static void step(void) {
     unsigned int i, j, v;
     int ins;
+    if (setup_line && PC == BASIC_LINE_DISPATCH) {
+        unsigned line = read_word(BASIC_LINE_NUMBER);
+        if (line == setup_line && !setup_start) setup_start = cycle_delta;
+        if (line == reveal_line && setup_start && !reveal_start) reveal_start = cycle_delta;
+    }
     if (PC == TIME_FUNCTION) time_reads++;
     if (PC == CLOCK_UPDATE) {
         /* Feed the ROM's normal time formatter fixed clock chip digits. */
@@ -74,7 +82,7 @@ static void print_hex(unsigned address, unsigned length) {
 }
 
 static void fail(const char *message) {
-    fprintf(stderr, "%s (PC=%04x, BASIC line=%u)\n", message, PC, read_word(0xf67a));
+    fprintf(stderr, "%s (PC=%04x, BASIC line=%u)\n", message, PC, read_word(BASIC_LINE_NUMBER));
     for (unsigned i = 0; i < LCD_LENGTH; i++) {
         unsigned chr = gBaseMemory[LCD + i];
         fputc(chr >= 32 && chr < 127 ? chr : '.', stderr);
@@ -243,28 +251,39 @@ static int call_machine_code(int argc, char **argv) {
     SPL = CALL_STACK & 0xff;
     write_word(CALL_STACK, RETURN_ADDRESS);
     jump(entry);
+    uint64_t call_start = cycle_delta;
     run_to(RETURN_ADDRESS);
     if (SP != CALL_STACK + 2) fail("Machine-code call did not restore its stack");
+    fprintf(stderr, "%llu\n", (unsigned long long)(cycle_delta - call_start));
     return fwrite(gBaseMemory + ROM_SIZE, 1, ROM_SIZE, stdout) == ROM_SIZE ? 0 : 1;
 }
 
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--call") == 0) return call_machine_code(argc, argv);
-    if (argc < 5) {
-        fprintf(stderr, "Usage: %s M100rom.bin PROGRAM.DO|PROGRAM.BA CLOCK_SECONDS KEYS...\n", argv[0]);
+    int input = 1;
+    if (argc > 7 && strcmp(argv[1], "--measure") == 0) {
+        setup_line = strtoul(argv[2], NULL, 10);
+        reveal_line = strtoul(argv[3], NULL, 10);
+        input = 4;
+    }
+    if (argc < input + 4) {
+        fprintf(stderr, "Usage: %s [--measure SETUP_LINE REVEAL_LINE]"
+                        " M100rom.bin PROGRAM.DO|PROGRAM.BA CLOCK_SECONDS KEYS...\n", argv[0]);
         return 2;
     }
     char *end;
-    unsigned long seconds = strtoul(argv[3], &end, 10);
+    unsigned long seconds = strtoul(argv[input + 2], &end, 10);
     if (*end || seconds >= 86400) fail("Invalid clock value");
-    if (read_file(argv[1], gBaseMemory, ROM_SIZE) != ROM_SIZE) fail("Expected a 32 KiB ROM");
+    if (read_file(argv[input], gBaseMemory, ROM_SIZE) != ROM_SIZE) fail("Expected a 32 KiB ROM");
 
     enter_basic();
-    load_basic(argv[2]);
+    load_basic(argv[input + 1]);
     set_clock(seconds);
+    uint64_t run_start = cycle_delta;
     command("RUN\r");
+    uint64_t startup_cycles = cycle_delta - run_start;
 
-    for (int group = 4; group < argc; group++) {
+    for (int group = input + 3; group < argc; group++) {
         for (const char *key = argv[group]; *key; key++) {
             if (*key == '%') {
                 gBaseMemory[HELP_LABEL] = 0;  /* Trigger the normal bottom-row repair. */
@@ -280,5 +299,11 @@ int main(int argc, char **argv) {
             }
         }
         snapshot();
+    }
+    if (setup_line) {
+        if (!setup_start || !reveal_start) fail("Benchmark did not reach both BASIC lines");
+        fprintf(stderr, "%llu %llu %llu\n", (unsigned long long)startup_cycles,
+            (unsigned long long)(reveal_start - setup_start),
+            (unsigned long long)(cycle_delta - reveal_start));
     }
 }

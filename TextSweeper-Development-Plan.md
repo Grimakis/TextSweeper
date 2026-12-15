@@ -42,8 +42,8 @@ The line numbers below refer to the original BASIC source before packing.
 
 - [x] Capture the board, visible characters and CPU cycles at fixture checkpoints. Check the remaining count from the sidebar. Record the VirtualT revision, ROM checksum and clock values.
 - [x] Cover corner, edge and interior starts, all four presets, and custom counts of 10 and 217. Check for the expected number of unique mines and exclude the clipped 3×3 neighborhood around the first click. Verify chords with too few flags, correct flags and an equal count of misplaced flags. Exercise loss, victory, replay and cancelled quit.
-- [x] Add isolated ROM tests for gameplay routines and all five embedded 8085 routines. Use fixed board inputs, whole-board comparisons, and direct CPU calls for the assembly routines.
-- [ ] Record setup cycles and reveal cycles separately with fixed mine layouts before comparing optimizations. The fixtures currently record the combined first-reveal cost.
+- [x] Add isolated ROM tests for gameplay routines and all six embedded 8085 routines. Use fixed board inputs, whole-board comparisons, and direct CPU calls for the assembly routines.
+- [x] Record setup cycles and reveal cycles separately. The benchmark verifies identical mine layouts and compares the entire board and display for each pair.
 - [ ] Reconcile [SHIFT_VALID_MINES.8085.ASM](https://github.com/Grimakis/TextSweeper/blob/v2.7.5/assembly_subroutines/SHIFT_VALID_MINES.8085.ASM) with the working selector embedded at line 52000. Preserve the tested behavior. Generate or compare DATA bytes in CI, accounting for runtime address patches.
 - [x] Strip comments before converting hex and reject invalid byte tokens. Test the commented example from the tools guide.
 - [x] Pin the release CLI and reusable workflow. Reproduce the published v2.7.5 artifacts byte-for-byte with CLI 0.9.7, then build the candidate with CLI 0.15.0. Use the pinned CLI for size comparisons. The shared workflow still refers to its build action through `v1`.
@@ -56,10 +56,14 @@ The line numbers below refer to the original BASIC source before packing.
 |---|---|---|
 | 1 | Test integer variables for the count and temporary address calculations. Check all uses of `N` and existing `N%` before merging them. | Keep the change if CPU cycles fall and nested loops, replay and chord behavior remain correct. |
 | 2 | Update just the remaining count during ordinary play. Retain a full sidebar redraw after overlays and setup. | Check digit transitions from 100 to 99 and 10 to 9, plus cancelled quit. |
-| 3 | Move the adjacency loop at lines 4600–4660 into one 8085 call. Keep the current board layout for the first comparison. | Compare counts against BASIC on the same mine layout. The existing loop counts a mine toward its own cell. Match that behavior for full array parity, then measure setup cycles and executable size. |
+| 3 | **Implemented.** Lines 4600–4660 call one 8085 routine with the existing board layout. | The Model 100 ROM benchmark matched every board and display. Setup cycles fell 60.3% at the median across 26 paired cases compared with checkpoint `810cfe0`. |
 | 4 | Move flood fill into assembly. Mark cells when queued, skip flags and decrement the remaining count once per safe reveal. | Compare final board state, stack peak, display and reveal cycles for small and large openings. |
 
 ### Benchmark reference
+
+The initial assembly implementation reduced the median full first-click cost by 33.0%, including reveal. On its own, reveal cost rose 2.3% and board preparation after difficulty selection rose 29.5%. The tokenized build grew from 5,346 to 5,783 bytes. These figures are from the Model 100 ROM harness.
+
+Unrolling the two mandatory cells in each row reduced median routine-only cycles by 17.9% across 36 fixed mine lists. The assembled routine shrank from 99 to 98 bytes, the BASIC array from 104 to 102 bytes, and the tokenized build from 5,783 to 5,778 bytes. The full first-click median was unchanged at 0.1% precision across the 26 paired game runs. The routine uses at most eight bytes of stack for its saved registers.
 
 The review used 24 center-start configurations across four presets and six simulated clock values. Percentages below are median changes in reveal cycles against the original Python-built game. The clock and keyboard were simulated using the Model 100 ROM and the [VirtualT CPU core](https://github.com/Grimakis/VirtualT).
 

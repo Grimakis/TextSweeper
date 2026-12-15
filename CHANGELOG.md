@@ -4,6 +4,7 @@ All notable changes to TextSweeper will be documented in this file.
 
 ## Unreleased
 
+- Count adjacent mines with one 8085 call during first-click setup.
 - Use one clock reading, including the hour, to seed the first reveal.
 - Preserve flags in flood reveals, keep setup messages in the sidebar, and restore digits when redrawing the bottom row.
 - Preserve flood-fill and custom-input branch targets during release packing.

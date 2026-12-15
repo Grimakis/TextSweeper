@@ -24,6 +24,12 @@ def count_neighbors(mines):
     return tuple(len(mines & neighbors(x, y)) for x, y in TILES)
 
 
+def adjacency_loader():
+    if 55000 in HARNESS.lines:
+        return (55000, 55020), "GOSUB 55000"
+    return LOADER, "GOSUB 50000"
+
+
 def board_setup(mines, *, start, flags=(), revealed=()):
     counts = count_neighbors(mines)
     x, y = start
@@ -67,8 +73,14 @@ class BasicAlgorithmTests(unittest.TestCase):
         fixtures = tomllib.loads(Path(__file__).with_name("algorithm_fixtures.toml").read_text())
         for fixture in fixtures["basic"]:
             with self.subTest(name=fixture["name"]):
+                sections = fixture["sections"]
+                setup = fixture.get("setup", [])
+                if "adjacency" in fixture:
+                    loader, initialize = adjacency_loader()
+                    sections = [*sections, loader]
+                    setup = [*setup, initialize]
                 snapshot = HARNESS.basic(
-                    fixture["sections"], fixture["entry"], setup=fixture.get("setup", ()),
+                    sections, fixture["entry"], setup=setup,
                     checks=fixture.get("checks", ()), return_after=fixture.get("return_after"),
                     clock=fixture.get("clock", 0),
                 )
@@ -90,13 +102,14 @@ class BasicAlgorithmTests(unittest.TestCase):
         mines = {(31, 0), (0, 7), (1, 7)} | {
             (x, y) for y in range(2, 5) for x in range(15, 18)
         }
-        setup = [f"GOSUB 50000:DIM S%(31,7,2),MI%({len(mines) - 1},1):MN%={len(mines)}"]
+        loader, initialize = adjacency_loader()
+        setup = [f"DIM S%(31,7,2),MI%({len(mines) - 1},1):MN%={len(mines)}", initialize]
         setup += [
             f"MI%({index},0)={x}:MI%({index},1)={y}"
             for index, (x, y) in enumerate(sorted(mines))
         ]
         snapshot = HARNESS.basic(
-            [(4600, 4660), LOADER], 4600, setup=setup, return_after=4660
+            [(4600, 4660), loader], 4600, setup=setup, return_after=4660
         )
         self.assertEqual(snapshot.board[2 * CELLS :], count_neighbors(mines))
         self.assertEqual(snapshot.field(16, 3, 2), 9)
@@ -269,12 +282,22 @@ class BasicAlgorithmTests(unittest.TestCase):
 
 
 class AssemblyAlgorithmTests(unittest.TestCase):
+    def test_count_adjacency_for_each_tile_and_a_dense_mine_list(self):
+        if 55000 not in HARNESS.lines:
+            self.skipTest("This source revision counts adjacency in BASIC")
+        dense_board = TILES[:109] + TILES[-108:]
+        layouts = [(), dense_board] + [(tile,) for tile in TILES]
+        for mines in layouts:
+            with self.subTest(count=len(mines), first=next(iter(mines), None)):
+                counts, _ = HARNESS.adjacency(mines)
+                self.assertEqual(counts, count_neighbors(set(mines)))
+
     def test_calculate_bounds_for_every_coordinate(self):
         code = HARNESS.machine_code(50000)
         for x, y in TILES:
             with self.subTest(x=x, y=y):
                 original = bytes((0x5a, x, y, 0, 0, 0, 0, 0xa5))
-                ram = HARNESS.assembly(code, hl=BUFFER, memory=((BUFFER - 1, original),))
+                ram, _ = HARNESS.assembly(code, hl=BUFFER, memory=((BUFFER - 1, original),))
                 expected = bytes((
                     0x5a, x, y, max(0, x - 1), min(31, x + 1),
                     max(0, y - 1), min(7, y + 1), 0xa5,
@@ -288,7 +311,7 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                 # BASIC 4013 patches both branch operands with VARPTR(MG%(3)).
                 for offset in (14, 22):
                     struct.pack_into("<H", code, offset, entry + 6)
-                ram = HARNESS.assembly(
+                ram, _ = HARNESS.assembly(
                     code, entry=entry, hl=BUFFER,
                     memory=((BUFFER - 1, b"\x5a" + bytes(512) + b"\xa5"),),
                 )
@@ -315,7 +338,7 @@ class AssemblyAlgorithmTests(unittest.TestCase):
             eligible = [index for index in range(CELLS) if index not in excluded]
             for rank in ranks:
                 with self.subTest(excluded=len(excluded), rank=rank):
-                    ram = HARNESS.assembly(
+                    ram, _ = HARNESS.assembly(
                         code, accumulator=rank, hl=BUFFER,
                         memory=((BUFFER - 1, b"\x5a" + pool + b"\xa5"),
                                 (RESULT - 1, b"\x5a\x00\x00\xa5")),
@@ -327,7 +350,7 @@ class AssemblyAlgorithmTests(unittest.TestCase):
 
     def test_lcd_copy_preserves_both_buffer_boundaries(self):
         screen = bytes(index % 256 for index in range(LCD_BYTES))
-        ram = HARNESS.assembly(
+        ram, _ = HARNESS.assembly(
             HARNESS.machine_code(53000), entry=63211,
             memory=((ALTLCD - 1, b"\x5a" + bytes(LCD_BYTES) + screen + b"\xa5"),),
         )
@@ -336,7 +359,7 @@ class AssemblyAlgorithmTests(unittest.TestCase):
     def test_alt_lcd_print_restores_all_rows_using_rom_output(self):
         screen = b"".join(bytes((ord("A") + row,)) * 39 + bytes((ord("0") + row,))
                           for row in range(8))
-        ram = HARNESS.assembly(
+        ram, _ = HARNESS.assembly(
             HARNESS.machine_code(54000), entry=63231, memory=((ALTLCD, screen),), lcd=True,
         )
         self.assertEqual(ram[LCD : LCD + LCD_BYTES], screen)

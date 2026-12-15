@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Compare first-reveal setup and reveal cycles on the same mine layouts."""
+
+import argparse
+import re
+import statistics
+import subprocess
+from pathlib import Path
+
+from check_model100 import parse_snapshots
+
+CLOCKS = (0, 1, 3599, 3600, 45296, 86399)
+
+
+def measure(runner, rom, listing, seconds, selection):
+    # The first-reveal handler branches past setup if the mines already exist.
+    match = re.search(r"(?im)^(\d+)\s+[^\n]*?\bIF\s*M\s*=\s*1\s*THEN\s*(\d+)",
+                      listing.read_text())
+    if not match:
+        raise ValueError(f"Cannot find the setup and reveal lines in {listing}")
+    artifact = listing.with_suffix(".BA")
+    result = subprocess.run(
+        [runner, "--measure", *match.groups(), rom, artifact, str(seconds), "", selection, " "],
+        capture_output=True, text=True, timeout=20,
+    )
+    if result.returncode:
+        raise RuntimeError(f"{artifact}: {result.stderr}")
+    title, ready, snapshot = parse_snapshots(result.stdout)
+    startup, setup, reveal = map(int, result.stderr.split())
+    return snapshot, (startup, ready.cycles - title.cycles, setup, reveal)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runner", type=Path)
+    parser.add_argument("rom", type=Path)
+    parser.add_argument("baseline", type=Path, help="baseline packed .DO with matching .BA")
+    parser.add_argument("candidate", type=Path, help="candidate packed .DO with matching .BA")
+    args = parser.parse_args()
+    samples = []
+    print("case     clock   old setup   new setup   old reveal   new reveal")
+    configurations = [(f" {preset}", str(preset), clock)
+                      for preset in range(1, 5) for clock in CLOCKS]
+    configurations += [(" 510\r", "10", 3600), (" 5217\r", "217", 3600)]
+    for selection, name, seconds in configurations:
+        old, old_cycles = measure(args.runner.resolve(), args.rom, args.baseline, seconds, selection)
+        new, new_cycles = measure(args.runner.resolve(), args.rom, args.candidate, seconds, selection)
+        if old.board != new.board or old.screen != new.screen:
+            raise RuntimeError(f"Board or display differs for case {name}, clock {seconds}")
+        samples.append((old_cycles, new_cycles))
+        print(f"{name:>4}    {seconds:05d}   {old_cycles[2]:>9,}   {new_cycles[2]:>9,}"
+              f"   {old_cycles[3]:>10,}   {new_cycles[3]:>10,}")
+
+    print("\nMedian paired cycle change")
+    for index, label in enumerate(("Title startup", "Board preparation", "First-click setup", "Reveal")):
+        changes = [(new[index] - old[index]) / old[index] for old, new in samples]
+        print(f"{label:>17} {statistics.median(changes):+.1%}")
+    first_click_changes = [(sum(new[2:]) - sum(old[2:])) / sum(old[2:]) for old, new in samples]
+    print(f"{'Whole first click':>17} {statistics.median(first_click_changes):+.1%}")
+    for listing in (args.baseline, args.candidate):
+        artifact = listing.with_suffix(".BA")
+        print(f"{artifact}: {artifact.stat().st_size:,} bytes")
+
+
+if __name__ == "__main__":
+    main()

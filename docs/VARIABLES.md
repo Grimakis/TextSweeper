@@ -154,6 +154,12 @@ This document describes all variables used in TextSweeper, their types, purposes
 
 ## Arrays
 
+### `AC%(50)`
+- **Type:** Integer array with 102 bytes of payload
+- **Purpose:** Parameter block and relocatable adjacency-counting code
+- **Layout:** Element 0 points to `S%(0,0,2)` and element 1 points to `MI%(0,0)`. The 98-byte routine starts at element 2.
+- **Lifetime:** Allocated after the game arrays at difficulty selection. Line 4600 relocates the jumps and lines 4640–4660 fill the parameters and call the routine. The count plane starts at zero and keeps the BASIC convention of counting a mine in its own cell.
+
 ### `S%(31,7,2)`
 - **Type:** 3D Integer Array
 - **Dimensions:** 32 columns × 8 rows × 3 attributes

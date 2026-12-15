@@ -46,7 +46,27 @@ python3 -B tests/check_algorithms.py "$work/model100-rom" "$rom" -v
 
 The [BASIC fixture definitions](../tests/algorithm_fixtures.toml) select inclusive source-line ranges and specify the input state and expected result. `entry` names the routine's first line. `return_after` adds a `RETURN` to the temporary program for routines that normally fall through. The [Python tests](../tests/check_algorithms.py) also use exit-line stubs to observe where gameplay branches go. Use `--source path/to/TSWEEP.DO` to run the same tests on another revision.
 
-The BASIC cases cover the clock seed, mine placement, adjacency, reveal and flood fill, chording, the flag toggle, cursor bounds, difficulty selection, victory and loss, confirmation input, and sidebar and bottom-row redraws. The assembly cases execute all five embedded `DATA` routines. They check every board coordinate, the generated tile pool, the selector's eligible ranks, and both LCD buffer operations. The tests apply the same address patches as the game to the relocatable routines. The standalone `.ASM` files still need a separate source-to-`DATA` comparison.
+The BASIC cases cover the clock seed, mine placement, adjacency, reveal and flood fill, chording, the flag toggle, cursor bounds, difficulty selection, victory and loss, confirmation input, and sidebar and bottom-row redraws. The assembly cases execute all six embedded `DATA` routines. They check every board coordinate, the adjacency plane and its buffer guards, the generated tile pool, the selector's eligible ranks, and both LCD buffer operations. The tests apply the same address patches as the game to the relocatable routines.
+
+### Benchmark first-click setup
+
+Build both revisions with the pinned CLI. Keep each packed `.DO` beside its matching `.BA`. The listing provides the setup and reveal line numbers for the tokenized program.
+
+```sh
+python3 -B tests/benchmark_setup.py "$work/model100-rom" "$rom" \
+  "$baseline_dir/TSWEEP.DO" "$candidate_dir/TSWEEP.DO"
+```
+
+The benchmark runs all four presets at six clock values plus custom boards with 10 and 217 mines. It checks that the full board and display match before reporting paired cycle changes. Setup runs from the reveal handler's entry until it reaches the first reveal line. Reveal runs from that line until the game polls the keyboard again. Board preparation covers difficulty selection through the initial board display.
+
+To isolate the 8085 routine, pass the two numbered BASIC source listings to the direct-call benchmark. It compares the complete count plane for each fixed mine list and times execution from entry through `RET`. The BASIC loader and jump relocation occur outside the measured call.
+
+```sh
+python3 -B tests/benchmark_adjacency.py "$work/model100-rom" "$rom" \
+  "$baseline_dir/source.DO" src/TSWEEP.DO
+```
+
+The [adjacency routine](../assembly_subroutines/COUNT_ADJACENCY.8085.ASM) uses the 8080 instruction subset. Assemble it at address zero with ASM80 1.11.14 in `I8080` mode. Its first 98 bytes match BASIC lines 55000–55001, and its following 15 bytes match the jump offset pairs and terminator at line 55002.
 
 ## Legacy Python build
 

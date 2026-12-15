@@ -28,7 +28,7 @@ class AlgorithmHarness:
         )
         if result.returncode:
             raise AssertionError(result.stderr.decode(errors="replace").strip())
-        return result.stdout
+        return result
 
     def basic(self, sections, entry, *, setup=(), checks=(), return_after=None,
               exits=None, clock=0, keys=""):
@@ -76,7 +76,8 @@ class AlgorithmHarness:
             listing.write_text("".join(
                 f"{number} {statement}\n" for number, statement in sorted(program.items())
             ))
-            snapshot, = parse_snapshots(self.run(self.rom, listing, str(clock), keys).decode())
+            result = self.run(self.rom, listing, str(clock), keys)
+            snapshot, = parse_snapshots(result.stdout.decode())
         marker = snapshot.screen[32:39]
         if marker.startswith(b"FAIL"):
             expression = checks[int(marker[4:7])]
@@ -99,9 +100,39 @@ class AlgorithmHarness:
                 for address, data in ((entry, code), *memory)
             ))
             args = ("--lcd",) if lcd else ()
-            ram = self.run(
+            result = self.run(
                 "--call", self.rom, patches, hex(entry), str(accumulator), hex(hl), *args
             )
+        ram = result.stdout
         if len(ram) != 0x8000:
             raise AssertionError(f"Expected 32 KiB of RAM, received {len(ram)} bytes")
-        return bytes(0x8000) + ram
+        return bytes(0x8000) + ram, int(result.stderr)
+
+    def adjacency(self, mines):
+        entry = 0xa0df  # Jump destinations span two pages.
+        plane, parameters, mine_list = 0xb1e1, 0xb400, 0xb500
+        code = self.machine_code(55000) + self.machine_code(55001)
+        offsets = self.machine_code(55002)
+        if not offsets or offsets[-1] != 0:
+            raise AssertionError("Missing adjacency relocation terminator")
+        for operand, destination in zip(offsets[:-1:2], offsets[1:-1:2], strict=True):
+            if struct.unpack_from("<H", code, operand)[0] != destination:
+                raise AssertionError(f"Wrong adjacency jump offset at byte {operand}")
+            struct.pack_into("<H", code, operand, entry + destination)
+
+        x_words = b"".join(struct.pack("<H", x) for x, _ in mines)
+        y_words = b"".join(struct.pack("<H", y) for _, y in mines)
+        mine_buffer = b"\x5a" + x_words + y_words + b"\xa5"
+        ram, cycles = self.assembly(
+            code, entry=entry, accumulator=len(mines), hl=parameters,
+            memory=(
+                (plane - 1, b"\x5a" + bytes(512) + b"\xa5"),
+                (mine_list - 1, mine_buffer),
+                (parameters, struct.pack("<HH", plane, mine_list)),
+            ),
+        )
+        if ram[plane - 1] != 0x5a or ram[plane + 512] != 0xa5:
+            raise AssertionError("Adjacency wrote outside the count plane")
+        if ram[mine_list - 1 : mine_list - 1 + len(mine_buffer)] != mine_buffer:
+            raise AssertionError("Adjacency changed the input mine buffer")
+        return struct.unpack_from("<256H", ram, plane), cycles

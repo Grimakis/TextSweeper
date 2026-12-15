@@ -1,10 +1,9 @@
 [[basic]]
 name = "corner mine increments its clipped neighborhood"
-sections = [[4600, 4660], [50000, 52010]]
+sections = [[4600, 4660]]
 entry = 4600
 return_after = 4660
 setup = [
-    "GOSUB 50000",
     "DIM S%(31,7,2),MI%(1,1):MN%=1",
     "MI%(0,0)=0:MI%(0,1)=0",
 ]

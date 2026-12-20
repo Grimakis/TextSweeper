@@ -57,7 +57,7 @@ python3 -B tests/benchmark_setup.py "$work/model100-rom" "$rom" \
   "$baseline_dir/TSWEEP.DO" "$candidate_dir/TSWEEP.DO"
 ```
 
-The benchmark runs all four presets at six clock values plus custom boards with 10 and 217 mines. It checks that the full board and display match before reporting paired cycle changes. Setup runs from the reveal handler's entry until it reaches the first reveal line. Reveal runs from that line until the game polls the keyboard again. Board preparation covers difficulty selection through the initial board display.
+The benchmark runs all four presets at six clock values plus custom boards with 10 and 217 mines. It checks the full board, ordered mine list, and display before reporting paired cycle changes. Setup runs from the reveal handler's entry until it reaches the first reveal line. Reveal runs from that line until the game polls the keyboard again. Board preparation covers difficulty selection through the initial board display.
 
 To isolate the 8085 routine, pass the two numbered BASIC source listings to the direct-call benchmark. It compares the complete count plane for each fixed mine list and times execution from entry through `RET`. The BASIC loader and jump relocation occur outside the measured call.
 
@@ -67,6 +67,8 @@ python3 -B tests/benchmark_adjacency.py "$work/model100-rom" "$rom" \
 ```
 
 The [adjacency routine](../assembly_subroutines/COUNT_ADJACENCY.8085.ASM) uses the 8080 instruction subset. Assemble it at address zero with ASM80 1.11.14 in `I8080` mode. Its first 98 bytes match BASIC lines 55000–55001, and its following 15 bytes match the jump offset pairs and terminator at line 55002.
+
+Assemble the [mine placement routine](../assembly_subroutines/SHIFT_VALID_MINES.8085.ASM) the same way. Its first 88 bytes match BASIC lines 52000–52001, and its following seven bytes match the relocation table at line 52002.
 
 ## Legacy Python build
 

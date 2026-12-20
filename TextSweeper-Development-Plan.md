@@ -44,7 +44,8 @@ The line numbers below refer to the original BASIC source before packing.
 - [x] Cover corner, edge and interior starts, all four presets, and custom counts of 10 and 217. Check for the expected number of unique mines and exclude the clipped 3×3 neighborhood around the first click. Verify chords with too few flags, correct flags and an equal count of misplaced flags. Exercise loss, victory, replay and cancelled quit.
 - [x] Add isolated ROM tests for gameplay routines and all six embedded 8085 routines. Use fixed board inputs, whole-board comparisons, and direct CPU calls for the assembly routines.
 - [x] Record setup cycles and reveal cycles separately. The benchmark verifies identical mine layouts and compares the entire board and display for each pair.
-- [ ] Reconcile [SHIFT_VALID_MINES.8085.ASM](https://github.com/Grimakis/TextSweeper/blob/v2.7.5/assembly_subroutines/SHIFT_VALID_MINES.8085.ASM) with the working selector embedded at line 52000. Preserve the tested behavior. Generate or compare DATA bytes in CI, accounting for runtime address patches.
+- [x] Assemble the current [mine placement routine](assembly_subroutines/SHIFT_VALID_MINES.8085.ASM) and compare it with the embedded bytes and relocation table.
+- [ ] Automate assembly-to-DATA parity checks in CI.
 - [x] Strip comments before converting hex and reject invalid byte tokens. Test the commented example from the tools guide.
 - [x] Pin the release CLI and reusable workflow. Reproduce the published v2.7.5 artifacts byte-for-byte with CLI 0.9.7, then build the candidate with CLI 0.15.0. Use the pinned CLI for size comparisons. The shared workflow still refers to its build action through `v1`.
 - [x] Align the README, changelog and variable reference with the source version.
@@ -64,6 +65,8 @@ The line numbers below refer to the original BASIC source before packing.
 The initial assembly implementation reduced the median full first-click cost by 33.0%, including reveal. On its own, reveal cost rose 2.3% and board preparation after difficulty selection rose 29.5%. The tokenized build grew from 5,346 to 5,783 bytes. These figures are from the Model 100 ROM harness.
 
 Unrolling the two mandatory cells in each row reduced median routine-only cycles by 17.9% across 36 fixed mine lists. The assembled routine shrank from 99 to 98 bytes, the BASIC array from 104 to 102 bytes, and the tokenized build from 5,783 to 5,778 bytes. The full first-click median was unchanged at 0.1% precision across the 26 paired game runs. The routine uses at most eight bytes of stack for its saved registers.
+
+Against checkpoint `8504d65`, patching the selector once per board reduced median setup cycles by 9.0%. Recording each mine in the same 8085 call reduced setup cycles by a further 27.6% compared with that intermediate build. The final build uses 34.1% fewer setup cycles and 11.7% fewer cycles for the full first click than the checkpoint, based on 26 matched boards. The ordered mine list, board, and display matched in every run. The tokenized build grew from 5,778 to 6,001 bytes.
 
 The review used 24 center-start configurations across four presets and six simulated clock values. Percentages below are median changes in reveal cycles against the original Python-built game. The clock and keyboard were simulated using the Model 100 ROM and the [VirtualT CPU core](https://github.com/Grimakis/VirtualT).
 

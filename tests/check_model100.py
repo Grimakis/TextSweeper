@@ -173,9 +173,10 @@ def chord_and_replay_fixtures(run):
     assert all(chorded.char(*tile) == FLAG for tile in mine_flags)
 
     wrong_keys, position = visit(START, mine_flags[:-1] + safe[:1], "f")
-    loss, title = run(0, " 1 " + wrong_keys + move(position, center) + " ", "y")
+    loss, title, replayed = run(0, " 1 " + wrong_keys + move(position, center) + " ", "y", " 1 ")
     assert b"LOSE!" in loss.screen and b"TEXT SWEEPER" in title.screen
     assert loss.char(*mine_flags[-1]) == ord("*")
+    assert replayed.clock_reads == 2 and replayed.board == opened.board
 
     custom, = run(0, " 5217\r ")
     hidden = [

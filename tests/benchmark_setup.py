@@ -26,8 +26,9 @@ def measure(runner, rom, listing, seconds, selection):
     if result.returncode:
         raise RuntimeError(f"{artifact}: {result.stderr}")
     title, ready, snapshot = parse_snapshots(result.stdout)
-    startup, setup, reveal = map(int, result.stderr.split())
-    return snapshot, (startup, ready.cycles - title.cycles, setup, reveal)
+    timing, mine_order = result.stderr.splitlines()
+    startup, setup, reveal = map(int, timing.split())
+    return snapshot, bytes.fromhex(mine_order), (startup, ready.cycles - title.cycles, setup, reveal)
 
 
 def main():
@@ -43,10 +44,14 @@ def main():
                       for preset in range(1, 5) for clock in CLOCKS]
     configurations += [(" 510\r", "10", 3600), (" 5217\r", "217", 3600)]
     for selection, name, seconds in configurations:
-        old, old_cycles = measure(args.runner.resolve(), args.rom, args.baseline, seconds, selection)
-        new, new_cycles = measure(args.runner.resolve(), args.rom, args.candidate, seconds, selection)
-        if old.board != new.board or old.screen != new.screen:
-            raise RuntimeError(f"Board or display differs for case {name}, clock {seconds}")
+        old, old_mines, old_cycles = measure(
+            args.runner.resolve(), args.rom, args.baseline, seconds, selection
+        )
+        new, new_mines, new_cycles = measure(
+            args.runner.resolve(), args.rom, args.candidate, seconds, selection
+        )
+        if old.board != new.board or old.screen != new.screen or old_mines != new_mines:
+            raise RuntimeError(f"Board, mine order or display differs for case {name}, clock {seconds}")
         samples.append((old_cycles, new_cycles))
         print(f"{name:>4}    {seconds:05d}   {old_cycles[2]:>9,}   {new_cycles[2]:>9,}"
               f"   {old_cycles[3]:>10,}   {new_cycles[3]:>10,}")

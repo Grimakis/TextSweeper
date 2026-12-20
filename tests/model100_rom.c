@@ -186,20 +186,26 @@ static void set_clock(unsigned seconds) {
     }
 }
 
-static void snapshot(void) {
-    printf("%u %llu\n", time_reads, (unsigned long long)cycle_delta);
-    print_hex(LCD, LCD_LENGTH);
-    for (unsigned entry = read_word(ARRAYS); entry + 12 < read_word(ARRAY_END);) {
+static unsigned integer_array(uchar first, uchar second) {
+    unsigned end = read_word(ARRAY_END);
+    for (unsigned entry = read_word(ARRAYS); entry + 5 < end;) {
         unsigned size = read_word(entry + 3);
-        if (size < 3 || entry + 5 + size > read_word(ARRAY_END)) break;
-        if (gBaseMemory[entry] == 2 && gBaseMemory[entry + 1] == 'S'
-            && gBaseMemory[entry + 2] == 0 && size == 1543) {
-            print_hex(entry + 12, 1536);
-            return;
+        if (size < 3 || entry + 5 + size > end) break;
+        if (gBaseMemory[entry] == 2 && gBaseMemory[entry + 1] == first
+            && gBaseMemory[entry + 2] == second) {
+            return entry;
         }
         entry += 5 + size;
     }
-    putchar('\n');
+    return 0;
+}
+
+static void snapshot(void) {
+    printf("%u %llu\n", time_reads, (unsigned long long)cycle_delta);
+    print_hex(LCD, LCD_LENGTH);
+    unsigned board = integer_array('S', 0);
+    if (board && read_word(board + 3) == 1543) print_hex(board + 12, 1536);
+    else putchar('\n');
 }
 
 static void enter_basic(void) {
@@ -302,8 +308,16 @@ int main(int argc, char **argv) {
     }
     if (setup_line) {
         if (!setup_start || !reveal_start) fail("Benchmark did not reach both BASIC lines");
+        unsigned mines = integer_array('M', 'I');
+        if (!mines || gBaseMemory[mines + 5] != 2) fail("Benchmark could not find the mine list");
+        unsigned size = read_word(mines + 3);
+        if (size <= 5 || (size - 5) % 4) fail("Invalid benchmark mine list");
         fprintf(stderr, "%llu %llu %llu\n", (unsigned long long)startup_cycles,
             (unsigned long long)(reveal_start - setup_start),
             (unsigned long long)(cycle_delta - reveal_start));
+        for (unsigned address = mines + 10; address < mines + 5 + size; address++) {
+            fprintf(stderr, "%02x", gBaseMemory[address]);
+        }
+        fputc('\n', stderr);
     }
 }

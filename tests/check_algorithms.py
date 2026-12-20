@@ -25,6 +25,8 @@ def count_neighbors(mines):
 
 
 def adjacency_loader():
+    if 55100 in HARNESS.lines:
+        return (55000, 55110), "GOSUB 55000"
     if 55000 in HARNESS.lines:
         return (55000, 55020), "GOSUB 55000"
     return LOADER, "GOSUB 50000"
@@ -116,6 +118,9 @@ class BasicAlgorithmTests(unittest.TestCase):
         self.assertEqual(snapshot.board[:2 * CELLS], (0,) * (2 * CELLS))
 
     def test_mine_generation_excludes_start_and_is_repeatable(self):
+        sections = [(4010, 4200), LOADER]
+        if 55100 in HARNESS.lines:
+            sections.append((55100, 55110))
         for x, y, mines, clock in ((0, 0, 10, 0), (31, 3, 52, 3600), (16, 3, 217, 86399)):
             with self.subTest(start=(x, y), mines=mines, clock=clock):
                 setup = [
@@ -124,7 +129,7 @@ class BasicAlgorithmTests(unittest.TestCase):
                 ]
                 first, repeated = (
                     HARNESS.basic(
-                        [(4010, 4200), LOADER], 4010, setup=setup, clock=clock,
+                        sections, 4010, setup=setup, clock=clock,
                         checks=(f"J%={mines + len(neighbors(x, y))}", "M=1"),
                         return_after=4200,
                     )
@@ -319,6 +324,8 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                 self.assertEqual(ram[BUFFER - 1 : BUFFER + 513], b"\x5a" + coordinates + b"\xa5")
 
     def test_selector_returns_the_eligible_rank_without_mutating_the_pool(self):
+        if 52002 in HARNESS.lines:
+            self.skipTest("This revision records the mine in the selector")
         masks = (
             (set(), (0, 1, 254, 255)),
             ({0, 1, 2, 32, 33, 34, 64, 65, 66}, range(247)),
@@ -347,6 +354,54 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                     self.assertEqual(ram[RESULT - 1], 0x5a)
                     self.assertEqual(ram[RESULT + 2], 0xa5)
                     self.assertEqual(ram[BUFFER - 1 : BUFFER + 513], b"\x5a" + pool + b"\xa5")
+
+    def test_selector_records_the_mine_and_advances_both_cursors(self):
+        if 52002 not in HARNESS.lines:
+            self.skipTest("This revision records mines in BASIC")
+        entry, plane, x_cursor, y_cursor = 0xa0f0, 0xb801, 0xbcff, 0xbeff
+        code = HARNESS.machine_code(52000) + HARNESS.machine_code(52001)
+        offsets = HARNESS.machine_code(52002)
+        self.assertEqual(offsets[-1], 0)
+        for operand, destination in zip(offsets[:-1:2], offsets[1:-1:2], strict=True):
+            self.assertEqual(struct.unpack_from("<H", code, operand)[0], destination)
+            struct.pack_into("<H", code, operand, entry + destination)
+
+        for excluded, ranks in (
+            (set(), (0, 255)),
+            ({0, 1, 2, 32, 33, 34, 64, 65, 66}, range(247)),
+            (set(range(255)), (0,)),
+        ):
+            pool = bytes(value for i, tile in enumerate(TILES)
+                         for value in ((255, 255) if i in excluded else tile))
+            eligible = [index for index in range(CELLS) if index not in excluded]
+            for rank in ranks:
+                with self.subTest(excluded=len(excluded), rank=rank):
+                    index = eligible[rank]
+                    x, y = TILES[index]
+                    ram, _ = HARNESS.assembly(
+                        code, entry=entry, accumulator=rank, hl=RESULT,
+                        memory=(
+                            (RESULT, struct.pack("<4H", BUFFER, plane, x_cursor, y_cursor)),
+                            (BUFFER - 1, b"\x5a" + pool + b"\xa5"),
+                            (plane - 1, b"\x5a" + bytes(512) + b"\xa5"),
+                            (x_cursor - 1, b"\x5a\xff\xff\xa5"),
+                            (y_cursor - 1, b"\x5a\xff\xff\xa5"),
+                        ),
+                    )
+                    slot = 2 * index
+                    self.assertEqual(
+                        ram[BUFFER - 1 : BUFFER + 513],
+                        b"\x5a" + pool[:slot] + b"\xff\xff" + pool[slot + 2:] + b"\xa5",
+                    )
+                    status = bytearray(512)
+                    status[slot] = 1
+                    self.assertEqual(ram[plane - 1 : plane + 513], b"\x5a" + status + b"\xa5")
+                    for cursor, coordinate in ((x_cursor, x), (y_cursor, y)):
+                        self.assertEqual(ram[cursor - 1 : cursor + 3], bytes((0x5a, coordinate, 0, 0xa5)))
+                    self.assertEqual(
+                        struct.unpack_from("<4H", ram, RESULT),
+                        (BUFFER, plane, x_cursor + 2, y_cursor + 2),
+                    )
 
     def test_lcd_copy_preserves_both_buffer_boundaries(self):
         screen = bytes(index % 256 for index in range(LCD_BYTES))

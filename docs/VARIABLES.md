@@ -135,22 +135,20 @@ This document describes all variables used in TextSweeper, their types, purposes
 
 ### `I%`
 - **Type:** Integer
-- **Purpose:** Random index into mine pool array
-- **Range:** 0 to 255
-- **Set in:** Line 4065
-- **Used in:** Line 4066 (assembly call parameter)
+- **Purpose:** Zero-based rank among eligible mine positions. Also holds the code address while relocating a routine.
+- **Set in:** Lines 4040, 4065 and 4600
+- **Used in:** The selector call and the relocation routine
 
 ### `I2%`
 - **Type:** Integer
-- **Purpose:** Output parameter from mine pool assembly routine
-- **Returns:** Index of selected mine from available pool
-- **Used in:** Lines 4066, 4070
+- **Purpose:** Scratch RAM address for loading assembly bytes or patching a jump operand
+- **Used in:** Lines 52010, 55020 and 55110
 
 ### `J%`
 - **Type:** Integer
-- **Purpose:** Count of available mine placement positions
-- **Range:** Initially 247 (256 - 9 excluded cells), decrements to 247-MN%
-- **Used in:** Lines 4017, 4035, 4065
+- **Purpose:** Count of excluded or used mine positions
+- **Range:** Starts at 4–9 depending on the first-click location and grows by one per mine
+- **Used in:** Lines 4016–4017 and 4065
 
 ## Arrays
 
@@ -230,16 +228,14 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Code Size:** 25 bytes
 - **Jump Updates:** Element 7 and 11 (line 4032)
 
-### `TS%(18)`
-- **Type:** Integer Array
-- **Size:** 19 elements
+### `TS%(47)`
+- **Type:** Integer array with 96 bytes of payload
 - **Declared:** Line 52010
-- **Purpose:** Tile selection assembly routine (mine pool adjustment)
+- **Purpose:** Select and record one mine from its rank among the remaining eligible cells
 - **Layout:**
-  - Elements 0-14: Assembly code
-  - Element 15: Runtime jump address
-  - Elements 16-18: Assembly code (continuation)
-- **Code Size:** 35 bytes
+  - Elements 0–1 hold the pool and board status-plane addresses.
+  - Elements 2–3 hold the write addresses for the next X and Y words in `MI%`. The routine advances both after writing.
+  - Element 4 starts the 88-byte relocatable routine.
 - **Used in:** Line 4066
 
 ### `ME$(6)`

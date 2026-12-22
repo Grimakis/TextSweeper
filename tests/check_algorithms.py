@@ -11,7 +11,6 @@ from algorithm_harness import SOURCE, AlgorithmHarness
 from check_model100 import CELLS, FLAG, HEIGHT, WIDTH, neighbors
 
 TILES = tuple((x, y) for y in range(HEIGHT) for x in range(WIDTH))
-LOADER = (50000, 52010)
 CODE = 0xa000
 BUFFER = 0xb100
 RESULT = 0xb400
@@ -24,12 +23,20 @@ def count_neighbors(mines):
     return tuple(len(mines & neighbors(x, y)) for x, y in TILES)
 
 
+def loader_sections():
+    if 56510 in HARNESS.lines:
+        return [(50000, 52510), (56200, 56510)]
+    return [(50000, 52510 if 52510 in HARNESS.lines else 52010)]
+
+
 def adjacency_loader():
-    if 55100 in HARNESS.lines:
-        return (55000, 55110), "GOSUB 55000"
+    if 52510 in HARNESS.lines:
+        return [*loader_sections(), (55000, 55100)], ("GOSUB 50000", "GOSUB 55000")
+    if 55110 in HARNESS.lines:
+        return [(55000, 55110)], ("GOSUB 55000",)
     if 55000 in HARNESS.lines:
-        return (55000, 55020), "GOSUB 55000"
-    return LOADER, "GOSUB 50000"
+        return [(55000, 55020)], ("GOSUB 55000",)
+    return loader_sections(), ("GOSUB 50000",)
 
 
 def board_setup(mines, *, start, flags=(), revealed=()):
@@ -40,6 +47,8 @@ def board_setup(mines, *, start, flags=(), revealed=()):
         f"DIM S%(31,7,2),MI%({len(mines) - 1},1),ME$(1)",
         f'MN%={len(mines)}:MC%={CELLS-len(mines)-len(revealed)}:ME$(1)="   LOSE!"',
         f"X={x}:Y={y}",
+        # First-click setup creates these before reveal caches XY% addresses.
+        "N=0:TX%=0:TY%=0",
     ]
     for index, (x, y) in enumerate(sorted(mines)):
         setup.append(f"S%({x},{y},0)=1:MI%({index},0)={x}:MI%({index},1)={y}")
@@ -79,8 +88,8 @@ class BasicAlgorithmTests(unittest.TestCase):
                 setup = fixture.get("setup", [])
                 if "adjacency" in fixture:
                     loader, initialize = adjacency_loader()
-                    sections = [*sections, loader]
-                    setup = [*setup, initialize]
+                    sections = [*sections, *loader]
+                    setup = [*setup, *initialize]
                 snapshot = HARNESS.basic(
                     sections, fixture["entry"], setup=setup,
                     checks=fixture.get("checks", ()), return_after=fixture.get("return_after"),
@@ -105,22 +114,22 @@ class BasicAlgorithmTests(unittest.TestCase):
             (x, y) for y in range(2, 5) for x in range(15, 18)
         }
         loader, initialize = adjacency_loader()
-        setup = [f"DIM S%(31,7,2),MI%({len(mines) - 1},1):MN%={len(mines)}", initialize]
+        setup = [f"DIM S%(31,7,2),MI%({len(mines) - 1},1):MN%={len(mines)}", *initialize]
         setup += [
             f"MI%({index},0)={x}:MI%({index},1)={y}"
             for index, (x, y) in enumerate(sorted(mines))
         ]
         snapshot = HARNESS.basic(
-            [(4600, 4660), loader], 4600, setup=setup, return_after=4660
+            [(4600, 4660), *loader], 4600, setup=setup, return_after=4660
         )
         self.assertEqual(snapshot.board[2 * CELLS :], count_neighbors(mines))
         self.assertEqual(snapshot.field(16, 3, 2), 9)
         self.assertEqual(snapshot.board[:2 * CELLS], (0,) * (2 * CELLS))
 
     def test_mine_generation_excludes_start_and_is_repeatable(self):
-        sections = [(4010, 4200), LOADER]
+        sections = [(4010, 4200), *loader_sections()]
         if 55100 in HARNESS.lines:
-            sections.append((55100, 55110))
+            sections.append((55100, 55110 if 55110 in HARNESS.lines else 55100))
         for x, y, mines, clock in ((0, 0, 10, 0), (31, 3, 52, 3600), (16, 3, 217, 86399)):
             with self.subTest(start=(x, y), mines=mines, clock=clock):
                 setup = [
@@ -143,7 +152,7 @@ class BasicAlgorithmTests(unittest.TestCase):
 
     def run_reveal(self, mines, start, *, flags=(), revealed=(), checks=()):
         return HARNESS.basic(
-            [(3200, 3200), (5000, 8160), (12000, 12000), (17000, 17050), LOADER],
+            [(3200, 3200), (5000, 8160), (12000, 12000), (17000, 17050), *loader_sections()],
             5000,
             setup=board_setup(mines, start=start, flags=flags, revealed=revealed),
             exits={2915: "QE%=1", 3000: "QE%=0", 12200: "QE%=2"},
@@ -287,6 +296,49 @@ class BasicAlgorithmTests(unittest.TestCase):
 
 
 class AssemblyAlgorithmTests(unittest.TestCase):
+    def test_decoder_round_trips_every_byte(self):
+        if 56500 not in HARNESS.lines:
+            self.skipTest("This source revision loads decimal DATA")
+        code = HARNESS.machine_code(56500)
+        source, destination = 0xb2f0, 0xb5f0
+        struct.pack_into("<H", code, 10, destination)
+        struct.pack_into("<H", code, 32, CODE + 12)
+        for values in (b"", bytes(range(127)), bytes(range(127, 254)), b"\xfe\xff"):
+            with self.subTest(length=len(values)):
+                encoded = bytes(ord("A") + nibble for value in values
+                                for nibble in (value >> 4, value & 15))
+                descriptor = struct.pack("<BH", len(encoded), source)
+                ram, _ = HARNESS.assembly(
+                    code, hl=BUFFER,
+                    memory=((BUFFER, descriptor), (source, encoded),
+                            (destination - 1, b"\x5a" + bytes(len(values)) + b"\xa5")),
+                )
+                self.assertEqual(ram[destination - 1 : destination + len(values) + 1],
+                                 b"\x5a" + values + b"\xa5")
+                self.assertEqual(ram[source : source + len(encoded)], encoded)
+                self.assertEqual(ram[BUFFER : BUFFER + len(descriptor)], descriptor)
+
+    def test_relocator_patches_only_operands_across_page_boundary(self):
+        if 52500 not in HARNESS.lines:
+            self.skipTest("This source revision relocates jumps in BASIC")
+        code = HARNESS.machine_code(52500)
+        struct.pack_into("<H", code, 30, CODE + 6)
+        base = 0xb0f0
+        for pairs in ((), ((15, 30), (29, 2), (35, 0))):
+            with self.subTest(pairs=pairs):
+                original = bytearray(b"\xcc" * 40)
+                expected = original.copy()
+                for operand, target in pairs:
+                    struct.pack_into("<H", original, operand, target)
+                    struct.pack_into("<H", expected, operand, base + target)
+                table = bytes(offset for pair in pairs for offset in pair) + b"\x00"
+                ram, _ = HARNESS.assembly(
+                    code, accumulator=len(original), hl=base,
+                    memory=((base - 1, b"\x5a" + original + table + b"\xa5"),),
+                )
+                self.assertEqual(ram[base - 1 : base + len(original) + len(table) + 1],
+                                 b"\x5a" + expected + table + b"\xa5")
+
     def test_count_adjacency_for_each_tile_and_a_dense_mine_list(self):
         if 55000 not in HARNESS.lines:
             self.skipTest("This source revision counts adjacency in BASIC")

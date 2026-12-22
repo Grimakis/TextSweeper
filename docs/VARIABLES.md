@@ -125,8 +125,8 @@ This document describes all variables used in TextSweeper, their types, purposes
 
 ### `TM$`
 - **Type:** String
-- **Purpose:** One `TIME$` reading in `HH:MM:SS` format for the first-reveal seed
-- **Used in:** Line 4020
+- **Purpose:** One `TIME$` reading in `HH:MM:SS` format for the first-reveal seed. Also holds the current encoded machine-code chunk during loading.
+- **Used in:** Lines 4020 and 56200
 
 ### `DU`
 - **Type:** Float
@@ -135,14 +135,13 @@ This document describes all variables used in TextSweeper, their types, purposes
 
 ### `I%`
 - **Type:** Integer
-- **Purpose:** Zero-based rank among eligible mine positions. Also holds the code address while relocating a routine.
-- **Set in:** Lines 4040, 4065 and 4600
-- **Used in:** The selector call and the relocation routine
+- **Purpose:** Zero-based rank among eligible mine positions. Also holds the destination address while loading or relocating a routine.
+- **Used in:** The selector call, the loader and the relocator
 
 ### `I2%`
 - **Type:** Integer
-- **Purpose:** Scratch RAM address for loading assembly bytes or patching a jump operand
-- **Used in:** Lines 52010, 55020 and 55110
+- **Purpose:** RAM address for writing each bootstrap decoder byte
+- **Used in:** Line 56510
 
 ### `J%`
 - **Type:** Integer
@@ -152,10 +151,10 @@ This document describes all variables used in TextSweeper, their types, purposes
 
 ## Arrays
 
-### `AC%(50)`
-- **Type:** Integer array with 102 bytes of payload
+### `AC%(58)`
+- **Type:** Integer array with 118 bytes of payload
 - **Purpose:** Parameter block and relocatable adjacency-counting code
-- **Layout:** Element 0 points to `S%(0,0,2)` and element 1 points to `MI%(0,0)`. The 98-byte routine starts at element 2.
+- **Layout:** Element 0 points to `S%(0,0,2)` and element 1 points to `MI%(0,0)`. The 98-byte routine starts at element 2. A 15-byte relocation table follows it.
 - **Lifetime:** Allocated after the game arrays at difficulty selection. Line 4600 relocates the jumps and lines 4640–4660 fill the parameters and call the routine. The count plane starts at zero and keeps the BASIC convention of counting a mine in its own cell.
 
 ### `S%(31,7,2)`
@@ -202,19 +201,19 @@ This document describes all variables used in TextSweeper, their types, purposes
   - Available positions store X in the low byte and Y in the high byte
 - **Used in:** Lines 4017 (exclude cursor area), 4066 (mine selection), 4110 (mark used)
 
-### `XY%(21)`
+### `XY%(55)`
 - **Type:** Integer Array
-- **Size:** 22 elements
-- **Declared:** Line 50010
-- **Purpose:** Dual-purpose array for CALC_BOUND assembly routine
-  - Elements 0-2: Input/output parameters
-  - Elements 3+: Assembly code storage
+- **Size:** 56 elements
+- **Declared:** Line 56510
+- **Purpose:** Parameters and 8085 code for calculating tile bounds, relocating jumps and decoding strings
 - **Layout:**
   - `XY%(0)` / byte 0: X coordinate (input)
   - `XY%(0)+1` / byte 1: Y coordinate (input)
   - `XY%(1)` / bytes 2-3: X lower/upper bounds (output)
   - `XY%(2)` / bytes 4-5: Y lower/upper bounds (output)
-  - `XY%(3)` onwards: Assembly code (38 bytes)
+  - `XY%(3)` through `XY%(21)` hold the 38-byte bounds routine.
+  - `XY%(22)` through `XY%(37)` hold the 32-byte relocator. Element 37 holds its loop destination.
+  - `XY%(38)` through `XY%(55)` hold the 35-byte decoder and one padding byte. Element 43 holds the output address and element 54 holds the loop destination.
 
 ### `MG%(12)`
 - **Type:** Integer Array
@@ -228,14 +227,14 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Code Size:** 25 bytes
 - **Jump Updates:** Element 7 and 11 (line 4032)
 
-### `TS%(47)`
-- **Type:** Integer array with 96 bytes of payload
+### `TS%(51)`
+- **Type:** Integer array with 104 bytes of payload
 - **Declared:** Line 52010
 - **Purpose:** Select and record one mine from its rank among the remaining eligible cells
 - **Layout:**
   - Elements 0–1 hold the pool and board status-plane addresses.
   - Elements 2–3 hold the write addresses for the next X and Y words in `MI%`. The routine advances both after writing.
-  - Element 4 starts the 88-byte relocatable routine.
+  - Element 4 starts the 88-byte relocatable routine, followed by a seven-byte relocation table.
 - **Used in:** Line 4066
 
 ### `ME$(6)`
@@ -257,7 +256,7 @@ This document describes all variables used in TextSweeper, their types, purposes
 ### `VE$`
 - **Type:** String
 - **Purpose:** Version string
-- **Value:** "2.7.5"
+- **Value:** Set on line 1 of [the BASIC source](../src/TSWEEP.DO), which also supplies the version for release builds.
 - **Used in:** Line 14040 (title screen)
 
 ### `CN$`
@@ -332,8 +331,8 @@ This document describes all variables used in TextSweeper, their types, purposes
 
 ### `A%`
 - **Type:** Integer
-- **Purpose:** Temporary variable for reading DATA and POKEing assembly code
-- **Used in:** Lines 50010, 51010, 52010, 53010, 54010
+- **Purpose:** One bootstrap byte while loading the decoder, or the offset to a routine's relocation table
+- **Used in:** Lines 4040, 4600, 55100 and 56510
 - **Range:** 0-255 (single byte values)
 
 ## Special Values & Constants

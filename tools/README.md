@@ -2,6 +2,12 @@
 
 Tools for packing and tokenizing BASIC code for TRS-80 Model 100/102 and Tandy 200 computers.
 
+## Version commits and test builds
+
+Set up the version check once per checkout with `git config --local core.hooksPath .githooks`. Run `python3 tools/version.py bump` before each commit, including test-only and documentation commits. It increments the patch version in `src/TSWEEP.DO` once per commit. Stage the `VE$` edit with the changes you intend to commit. The hook checks the staged value against `HEAD`. For a deliberate major or minor version increase, edit `VE$` directly.
+
+Run `python3 tools/version.py show` to read the working version. Both build formats use that value on the title screen. For a test build of the next commit, bump before packing. Repeat builds of the same commit keep its version. Publishing still requires a release tag.
+
 ## Build the release artifacts locally
 
 The release workflow uses `@m100/cli@0.15.0`. Run the same build steps from the repository root with a Node.js 20 installation. The tokenized Model 100 artifact uses base address `8001`.
@@ -21,6 +27,12 @@ m100 tokenize "$work/TSWEEP.DO" --out "$work/TSWEEP.BA" --base 8001
 ```
 
 To reproduce v2.7.5, export `TEXTSWEEPER_CLI_VERSION=0.9.7` and build the source from that tag with the same commands. The published `TSWEEP.DO` and `TSWEEP.BA` match SHA-256 hashes `2b6630837b012276a510dd1f6b527a57ba6c8845b690c279c711143e658b21cd` and `5aa1df2103eab293b31daa5ee362d54872535523b408f61674fe62a3bc52e6e2`, respectively. The reusable workflow is pinned to a commit and currently calls its build action through the upstream `v1` tag. [Published v2.7.5 release](https://github.com/Grimakis/TextSweeper/releases/tag/v2.7.5)
+
+For direct RAM import in `rust-m100-core`, append the two-byte end-of-program link once to a fresh `.BA` from CLI 0.15.0. The tokenizer writes the last line's terminating byte and leaves out the zero link it points to.
+
+```sh
+printf '\000\000' >> "$work/TSWEEP.BA"
+```
 
 ## Run Model 100 regression tests
 
@@ -46,7 +58,7 @@ python3 -B tests/check_algorithms.py "$work/model100-rom" "$rom" -v
 
 The [BASIC fixture definitions](../tests/algorithm_fixtures.toml) select inclusive source-line ranges and specify the input state and expected result. `entry` names the routine's first line. `return_after` adds a `RETURN` to the temporary program for routines that normally fall through. The [Python tests](../tests/check_algorithms.py) also use exit-line stubs to observe where gameplay branches go. Use `--source path/to/TSWEEP.DO` to run the same tests on another revision.
 
-The BASIC cases cover the clock seed, mine placement, adjacency, reveal and flood fill, chording, the flag toggle, cursor bounds, difficulty selection, victory and loss, confirmation input, and sidebar and bottom-row redraws. The assembly cases execute all six embedded `DATA` routines. They check every board coordinate, the adjacency plane and its buffer guards, the generated tile pool, the selector's eligible ranks, and both LCD buffer operations. The tests apply the same address patches as the game to the relocatable routines.
+The BASIC cases cover the clock seed, mine placement, adjacency, reveal and flood fill, chording, the flag toggle, cursor bounds, difficulty selection, victory and loss, confirmation input, and sidebar and bottom-row redraws. The assembly cases execute all eight embedded `DATA` routines. They check every board coordinate, the adjacency plane and its buffer guards, the generated tile pool, the selector's eligible ranks, both LCD buffer operations, all 256 possible decoded byte values, and jump operands that cross a memory page. The direct calls use the same addresses and parameter layouts as the game.
 
 ### Benchmark first-click setup
 
@@ -69,6 +81,12 @@ python3 -B tests/benchmark_adjacency.py "$work/model100-rom" "$rom" \
 The [adjacency routine](../assembly_subroutines/COUNT_ADJACENCY.8085.ASM) uses the 8080 instruction subset. Assemble it at address zero with ASM80 1.11.14 in `I8080` mode. Its first 98 bytes match BASIC lines 55000–55001, and its following 15 bytes match the jump offset pairs and terminator at line 55002.
 
 Assemble the [mine placement routine](../assembly_subroutines/SHIFT_VALID_MINES.8085.ASM) the same way. Its first 88 bytes match BASIC lines 52000–52001, and its following seven bytes match the relocation table at line 52002.
+
+### Embed machine code in BASIC
+
+Encode each byte as two letters from `A` through `P`, using its high nibble first. Each letter is `chr(ord("A") + nibble)`, so byte `C9` in hex becomes `MJ`. Put each encoded chunk in a quoted `DATA` string. The [decoder](../assembly_subroutines/DECODE_NIBBLES.8085.ASM) is the 35-byte exception. Line 56500 stores its bytes as decimals so BASIC can load the decoder at startup.
+
+Line 56200 passes the string descriptor to the decoder and advances the destination by half the string length. The selector and adjacency code each carry a table immediately after their instructions. The 32-byte [relocator](../assembly_subroutines/RELOCATE.8085.ASM) at line 52500 reads that table on first click. Each pair gives the offset of a jump operand followed by the offset of its target, relative to the code entry. A zero operand offset ends the table. Keep the lengths at lines 4040 and 4600 and the allocated arrays in sync when editing either routine.
 
 ## Legacy Python build
 

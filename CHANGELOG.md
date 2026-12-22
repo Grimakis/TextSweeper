@@ -4,6 +4,7 @@ All notable changes to TextSweeper will be documented in this file.
 
 ## Unreleased
 
+- Pack machine code in printable BASIC strings and decode and relocate it in 8085 code.
 - Record mines in the board and mine list within the 8085 selector to speed up first-click setup.
 - Count adjacent mines with one 8085 call during first-click setup.
 - Use one clock reading, including the hour, to seed the first reveal.

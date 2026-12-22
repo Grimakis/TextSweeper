@@ -65,6 +65,7 @@ Performance-critical routines written in 8085 assembly:
 - **`ALTLCD_PRINT.8085.ASM`** - Print buffer to screen
 
 ### Documentation
+- **[Algorithm audit](docs/ALGORITHMS.md)** — Current algorithms, runtime bounds, and optimization proposals
 - **`docs/VARIABLES.md`** - Comprehensive variable reference
 - **`CHANGELOG.md`** - Version history and release notes
 - **`LICENSE`** - Freeware license terms
@@ -113,7 +114,9 @@ Version 2.7.4 includes optimizations:
 
 See [CHANGELOG.md](CHANGELOG.md) for detailed version history.
 
-**Current version** · 2.7.5 (December 2025)
+**Latest published release** · 2.7.5 (December 2025)
+
+The title screen shows the version of the build you are running. The development version is set in [the BASIC source](src/TSWEEP.DO).
 
 ## License
 

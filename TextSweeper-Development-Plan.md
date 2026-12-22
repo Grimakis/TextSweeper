@@ -42,7 +42,7 @@ The line numbers below refer to the original BASIC source before packing.
 
 - [x] Capture the board, visible characters and CPU cycles at fixture checkpoints. Check the remaining count from the sidebar. Record the VirtualT revision, ROM checksum and clock values.
 - [x] Cover corner, edge and interior starts, all four presets, and custom counts of 10 and 217. Check for the expected number of unique mines and exclude the clipped 3×3 neighborhood around the first click. Verify chords with too few flags, correct flags and an equal count of misplaced flags. Exercise loss, victory, replay and cancelled quit.
-- [x] Add isolated ROM tests for gameplay routines and all six embedded 8085 routines. Use fixed board inputs, whole-board comparisons, and direct CPU calls for the assembly routines.
+- [x] Add isolated ROM tests for gameplay routines and all eight embedded 8085 routines. Use fixed board inputs, whole-board comparisons, and direct CPU calls for the assembly routines.
 - [x] Record setup cycles and reveal cycles separately. The benchmark verifies identical mine layouts and compares the entire board and display for each pair.
 - [x] Assemble the current [mine placement routine](assembly_subroutines/SHIFT_VALID_MINES.8085.ASM) and compare it with the embedded bytes and relocation table.
 - [ ] Automate assembly-to-DATA parity checks in CI.
@@ -67,6 +67,8 @@ The initial assembly implementation reduced the median full first-click cost by 
 Unrolling the two mandatory cells in each row reduced median routine-only cycles by 17.9% across 36 fixed mine lists. The assembled routine shrank from 99 to 98 bytes, the BASIC array from 104 to 102 bytes, and the tokenized build from 5,783 to 5,778 bytes. The full first-click median was unchanged at 0.1% precision across the 26 paired game runs. The routine uses at most eight bytes of stack for its saved registers.
 
 Against checkpoint `8504d65`, patching the selector once per board reduced median setup cycles by 9.0%. Recording each mine in the same 8085 call reduced setup cycles by a further 27.6% compared with that intermediate build. The final build uses 34.1% fewer setup cycles and 11.7% fewer cycles for the full first click than the checkpoint, based on 26 matched boards. The ordered mine list, board, and display matched in every run. The tokenized build grew from 5,778 to 6,001 bytes.
+
+Against checkpoint `7dadde4`, moving jump patching to 8085 with decimal `DATA` reduced median first-click setup cycles by 16.0% and increased title startup cycles by 8.0%. After switching to printable strings and an 8085 decoder, the combined change reduced title startup cycles by 46.9%, board preparation by 9.2%, first-click setup by 22.6%, and the whole first click by 3.4%. The reveal phase took 2.2% more cycles. All 26 paired runs matched the ordered mine list, board and display. The tokenized build shrank from 6,001 to 5,865 bytes. The three affected integer arrays use 94 additional bytes of payload for the helpers and relocation tables.
 
 The review used 24 center-start configurations across four presets and six simulated clock values. Percentages below are median changes in reveal cycles against the original Python-built game. The clock and keyboard were simulated using the Model 100 ROM and the [VirtualT CPU core](https://github.com/Grimakis/VirtualT).
 

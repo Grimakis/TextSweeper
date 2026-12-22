@@ -90,7 +90,11 @@ class AlgorithmHarness:
         statement = self.lines[line].split(":", 1)[0]
         if not statement.startswith("DATA "):
             raise ValueError(f"Expected a DATA statement at BASIC line {line}")
-        return bytearray(int(token) for token in statement[5:].split(","))
+        data = statement[5:].strip()
+        if data.startswith('"'):
+            nibbles = str.maketrans("ABCDEFGHIJKLMNOP", "0123456789ABCDEF")
+            return bytearray.fromhex(data[1:-1].translate(nibbles))
+        return bytearray(int(token) for token in data.split(","))
 
     def assembly(self, code, *, entry=0xa000, accumulator=0, hl=0, memory=(), lcd=False):
         with TemporaryDirectory() as folder:

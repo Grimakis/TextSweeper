@@ -2,6 +2,7 @@
 """Manage the version displayed by BASIC and used in release artifacts."""
 
 import argparse
+from dataclasses import dataclass
 import re
 import subprocess
 import sys
@@ -9,22 +10,42 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = "src/TSWEEP.DO"
-VERSION = re.compile(rb'^1 CLEAR:VE\$="([0-9]+)\.([0-9]+)\.([0-9]+)":CLS\r?$', re.M)
+VERSION = re.compile(
+    rb'^1 CLEAR:VE\$="(?P<version>([0-9]+)\.([0-9]+)\.([0-9]+)(?:-dev\.([1-9][0-9]*))?)":CLS\r?$'
+)
+
+
+@dataclass(frozen=True)
+class Version:
+    major: int
+    minor: int
+    patch: int
+    dev: int = 0
+
+    def __str__(self):
+        suffix = f"-dev.{self.dev}" if self.dev else ""
+        return f"{self.major}.{self.minor}.{self.patch}{suffix}"
+
+    def order(self):
+        # A release sorts after every development build of the same patch.
+        return self.major, self.minor, self.patch, self.dev == 0, self.dev
+
+    def next_build(self):
+        if self.dev:
+            return Version(self.major, self.minor, self.patch, self.dev + 1)
+        return Version(self.major, self.minor, self.patch + 1, 1)
 
 
 def version_match(source):
-    match = VERSION.search(source)
+    match = VERSION.match(source.partition(b"\n")[0])
     if match is None:
-        raise ValueError(f"Expected a numeric VE$ version on line 1 of {SOURCE}")
+        raise ValueError(f"Expected VE$ in X.Y.Z or X.Y.Z-dev.N format on line 1 of {SOURCE}")
     return match
 
 
 def version_of(source):
-    return tuple(map(int, version_match(source).groups()))
-
-
-def format_version(version):
-    return ".".join(map(str, version))
+    _, major, minor, patch, dev = version_match(source).groups()
+    return Version(int(major), int(minor), int(patch), int(dev or 0))
 
 
 def git_source(revision):
@@ -33,34 +54,29 @@ def git_source(revision):
     )
 
 
-def next_patch(version):
-    major, minor, patch = version
-    return major, minor, patch + 1
-
-
 def bump():
     path = ROOT / SOURCE
     source = path.read_bytes()
     committed = version_of(git_source("HEAD"))
-    match = version_match(source)
-    current = tuple(map(int, match.groups()))
-    if current < committed:
+    current = version_of(source)
+    if current.order() < committed.order():
         raise ValueError(f"The working version is older than HEAD in {SOURCE}")
-    if current > committed:
-        print(f"{format_version(current)} is already set for the next commit.")
+    if current.order() > committed.order():
+        print(f"{current} is already set for the next commit.")
         return
-    updated = format_version(next_patch(committed))
-    path.write_bytes(source[:match.start(1)] + updated.encode() + source[match.end(3):])
+    updated = current.next_build()
+    start, end = version_match(source).span("version")
+    path.write_bytes(source[:start] + str(updated).encode() + source[end:])
     print(f"Set {SOURCE} to {updated}. Stage the version change with the commit.")
 
 
 def check_staged():
     committed = version_of(git_source("HEAD"))
     staged = version_of(git_source(""))
-    if staged <= committed:
+    if staged.order() <= committed.order():
         raise ValueError(
-            f"Staged TextSweeper version {format_version(staged)} must exceed "
-            f"HEAD's {format_version(committed)}. "
+            f"Staged TextSweeper version {staged} must exceed "
+            f"HEAD's {committed}. "
             "Run python3 tools/version.py bump and stage the VE$ change."
         )
 
@@ -71,7 +87,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "show":
-            print(format_version(version_of((ROOT / SOURCE).read_bytes())))
+            print(version_of((ROOT / SOURCE).read_bytes()))
         elif args.command == "bump":
             bump()
         else:

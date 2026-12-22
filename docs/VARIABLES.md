@@ -41,13 +41,6 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Set in:** Lines 110, 115
 - **Used in:** Help screen positioning (line 30000 series)
 
-### `AL%`
-- **Type:** Integer (negative)
-- **Purpose:** ALTLCD buffer start address
-- **Values:** `-832` (Model 100/102) or `-2128` (Model 200)
-- **Set in:** Line 10
-- **Used in:** Stack operations for flood-fill, screen buffering
-
 ## Cursor Position
 
 ### `X%`
@@ -85,29 +78,21 @@ This document describes all variables used in TextSweeper, their types, purposes
 
 ### `CX%`, `CY%`
 - **Type:** Integer
-- **Purpose:** Current X/Y from stack during flood-fill
+- **Purpose:** Coordinates of the current flood-fill tile
 - **Range:** CX%: 0-31, CY%: 0-7
-- **Set in:** Line 5060 (popped from stack)
+- **Set in:** Line 5060 (decoded from the tile ID)
 - **Used in:** Lines 5070-8090 for tile revealing
 
-## Stack & Flood-Fill
+## Flood fill
 
-### `W%`
-- **Type:** Integer
-- **Purpose:** Stack pointer (write offset into ALTLCD buffer)
-- **Range:** 0 to ~512 (grows by 2 per push)
-- **Operations:**
-  - **Push:** Store the tile ID at `AL%+W%`, then increment `W%`.
-  - **Pop:** Decrement `W%` and read the tile ID from `AL%+W%`.
-  - Each tile uses one byte. The 320-byte Model 100/102 buffer can hold all 256 tiles.
-- **Used in:** Lines 5010, 5060, 7300, 8070, 8160, 17020, 17035, 17050
+The board holds pending work in bit 6 of each tile. The four summary bytes in `NB%` locate groups with pending tiles. The 8085 routine returns the largest pending tile ID and clears that tile’s pending bit. BASIC checks for a mine, sets the reveal bit on a safe tile, updates the remaining count and prints the glyph.
 
 ### `FC%`
 - **Type:** Integer
 - **Purpose:** Flag Count - counts flags around a revealed cell (for chord reveal)
 - **Range:** 0 to 8
 - **Set in:** Line 17020
-- **Used in:** Line 17040 (chord validation)
+- **Used in:** Line 17050 (chord validation)
 
 ### `R%`
 - **Type:** Integer
@@ -176,10 +161,12 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Order:** The selector appends IDs in draw order. The count and loss routines read only the first `MN%` bytes.
 - **Coordinates:** `x = id AND 31` and `y = id \ 32`.
 
-### `NB%(48)`
+### `NB%(124)`
 
-- BASIC passes the next free ALTLCD address in element 0, the board base in element 1 and the clipped X and Y bounds in elements 2 and 3. The routine advances element 0 by one byte per push. BASIC subtracts `AL%` to recover the new stack depth.
-- Element 4 starts the 80-byte neighbor routine, followed by nine relocation bytes and one padding byte. The board and code arrays move together when BASIC creates scalars. Line 8030 uses a change in the board address to trigger relocation on the first expansion or after a move.
+- Element 0 holds the next tile ID or −1 when empty. Element 1 is the board base and elements 2 and 3 hold clipped X and Y bounds.
+- Elements 4 and 5 hold the four-byte bitmap. Bit `i` tracks tile IDs `8*i` through `8*i+7`, least significant bit first within each byte.
+- Element 6 starts the 209-byte 8085 routine, followed by 29 relocation bytes. BASIC relocates it at line 8030 whenever the board address changes. The two arrays move together when BASIC allocates scalars.
+- With A=1 the routine marks eligible neighbors before selecting a tile. With A=0 it selects from existing pending work. The latter call occurs only with a nonempty bitmap. A successful chord uses the same expansion path as a blank reveal.
 
 ### `XY%(55)`
 - **Type:** Integer Array
@@ -334,5 +321,5 @@ This document describes all variables used in TextSweeper, their types, purposes
 
 1. **Integer Usage:** Nearly all variables use `%` (integer) suffix for faster arithmetic on 8085 CPU
 2. **Array Reuse:** Assembly code stored in same arrays as parameters (XY%, TS%, AC%)
-3. **Stack in ALTLCD:** Reuses screen buffer memory for flood-fill stack to save RAM
+3. **Flood fill** uses one summary bit per eight tiles. ALTLCD remains available for the help overlay.
 4. **String Minimization:** Strings avoided in loops; CHR$ arithmetic preferred over string operations

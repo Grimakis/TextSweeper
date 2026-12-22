@@ -23,6 +23,10 @@ def count_neighbors(mines):
     return tuple(len(mines & neighbors(x, y)) for x, y in TILES)
 
 
+def uses_bitmap():
+    return "NB%(6)" in HARNESS.lines.get(52410, "")
+
+
 def loader_sections():
     if 56510 in HARNESS.lines:
         return [(50000, 52510), (56200, 56510)]
@@ -193,6 +197,9 @@ class BasicAlgorithmTests(unittest.TestCase):
                 self.assertEqual(first.board[CELLS:], (0,) * (2 * CELLS))
 
     def run_reveal(self, mines, start, *, flags=(), revealed=(), checks=()):
+        if uses_bitmap():
+            checks = tuple("(NB%(4) OR NB%(5))=0" if check == "W%=0" else check
+                           for check in checks)
         return HARNESS.basic(
             [*([(55100, 55100)] if 52400 in HARNESS.lines else []),
              (3200, 3200), (5000, 8160), (12000, 12000), (17000, 17050), *loader_sections(),
@@ -351,7 +358,69 @@ class BasicAlgorithmTests(unittest.TestCase):
 
 
 class AssemblyAlgorithmTests(unittest.TestCase):
+    def test_group_bitmap_and_pending_tiles(self):
+        if not uses_bitmap():
+            self.skipTest("Requires bitmap traversal")
+        entry, board = 0xa0e0, 0xb2fa
+        code = HARNESS.machine_code(52400) + HARNESS.machine_code(52401)
+        offsets = HARNESS.machine_code(52402)
+        self.assertEqual(offsets[-1], 0)
+        for operand, target in zip(offsets[:-1:2], offsets[1:-1:2], strict=True):
+            self.assertEqual(struct.unpack_from("<H", code, operand)[0], target)
+            struct.pack_into("<H", code, operand, entry + target)
+
+        def summary(state):
+            bits = 0
+            for index, tile in enumerate(state):
+                if tile & 64:
+                    bits |= 1 << (index // 8)
+            return bits.to_bytes(4, "little")
+
+        def step(state, center=None):
+            expected = state.copy()
+            bounds = bytes(4)
+            if center is not None:
+                x, y = center
+                bounds = bytes((max(0, x - 1), min(WIDTH - 1, x + 1),
+                                max(0, y - 1), min(HEIGHT - 1, y + 1)))
+                for col, row in neighbors(x, y):
+                    index = row * WIDTH + col
+                    if expected[index] < 32:
+                        expected[index] |= 64
+            selected = max((i for i, tile in enumerate(expected) if tile & 64), default=-1)
+            if selected >= 0:
+                expected[selected] &= ~64
+            params = struct.pack("<hH", -1, board) + bounds + summary(state)
+            ram, _ = HARNESS.assembly(
+                code, entry=entry, accumulator=int(center is not None), hl=BUFFER,
+                memory=((BUFFER - 1, b"\x5a" + params + b"\xa5"),
+                        (board - 1, b"\x5a" + state + b"\xa5"),
+                        (ALTLCD, b"\xcc" * LCD_BYTES)),
+            )
+            output = struct.pack("<hH", selected, board) + bounds + summary(expected)
+            self.assertEqual(ram[BUFFER - 1:BUFFER + 13], b"\x5a" + output + b"\xa5")
+            self.assertEqual(ram[board - 1:board + CELLS + 1], b"\x5a" + expected + b"\xa5")
+            self.assertEqual(ram[ALTLCD:ALTLCD + LCD_BYTES], b"\xcc" * LCD_BYTES)
+            return expected
+
+        for x, y in TILES:
+            with self.subTest(center=(x, y)):
+                state = bytearray(i % 9 for i in range(CELLS))
+                state[y * WIDTH + x] = 128
+                if x % 2:
+                    adjacent = sorted(neighbors(x, y) - {(x, y)})
+                    for (col, row), mask in zip(adjacent, (32, 64, 128)):
+                        state[row * WIDTH + col] |= mask
+                step(state, (x, y))
+
+        state = bytearray([64] * CELLS)
+        for _ in range(CELLS + 1):
+            state = step(state)
+
     def test_queue_neighbors_in_row_order_with_guards(self):
+        if uses_bitmap():
+            self.skipTest("This revision uses a group bitmap")
+
         if 52400 not in HARNESS.lines:
             self.skipTest("This revision traverses neighbors in BASIC")
         entry, board, stack = 0xa0e0, 0xb2fa, 0xbcfc

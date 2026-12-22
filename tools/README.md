@@ -4,7 +4,9 @@ Tools for packing and tokenizing BASIC code for TRS-80 Model 100/102 and Tandy 2
 
 ## Version commits and test builds
 
-Set up the version check once per checkout with `git config --local core.hooksPath .githooks`. Run `python3 tools/version.py bump` before each commit, including test-only and documentation commits. It increments the patch version in `src/TSWEEP.DO` once per commit. Stage the `VE$` edit with the changes you intend to commit. The hook checks the staged value against `HEAD`. For a deliberate major or minor version increase, edit `VE$` directly.
+Set up the version check once per checkout with `git config --local core.hooksPath .githooks`. Run `python3 tools/version.py bump` before each commit, including test-only and documentation commits. After a stable version such as `2.7.8`, the first bump sets `2.7.9-dev.1` in `src/TSWEEP.DO`. Later commits advance only the development number. Repeating the command before committing keeps the same version. Stage the `VE$` edit with the other changes. The hook checks the staged value against `HEAD`.
+
+To target a new minor or major version, set `VE$` to a higher development version such as `3.0.0-dev.1`. For a release, remove the `-dev.N` suffix explicitly and commit that change. Reserve `v*` tags for publishing releases.
 
 Run `python3 tools/version.py show` to read the working version. Both build formats use that value on the title screen. For a test build of the next commit, bump before packing. Repeat builds of the same commit keep its version. Publishing still requires a release tag.
 

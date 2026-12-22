@@ -81,6 +81,26 @@ The review used 24 center-start configurations across four presets and six simul
 
 The integer result includes the effect of variable reuse. The separate 5,336-byte experimental build used a dedicated pointer variable. Benchmark the exact release candidate again. Physical hardware, Tandy 200 and DVI behavior remain unverified.
 
+### Group bitmap prototype against checkpoint `b9ac6ee`
+
+The 32×8 prototype uses 32 summary bits, one per eight consecutive tiles. The [8085 routine](assembly_subroutines/QUEUE_NEIGHBORS.8085.ASM) sets a group bit while queuing a tile, selects the highest pending ID, and clears the group bit when its last pending tile is taken. BASIC renders the returned tile. A successful chord shares this routine after BASIC counts flags. The priority rule changes the order in which an opening appears.
+
+The [paired benchmark](tools/README.md#benchmark-first-click-setup) compared both tokenized builds using CLI 0.15.0 and VirtualT `8cea0d1` with the Model 100 ROM. All 26 center openings matched the ordered mine list, logical board and display. An additional 36 edge and corner openings matched, as did 12 wrong-flag chord loss screens.
+
+| Phase | Median paired cycle change |
+| --- | ---: |
+| Title startup | +1.2% |
+| Board preparation | +3.9% |
+| First-click setup | −0.4% |
+| Reveal through next key poll | −6.7% |
+| Whole first click | −4.7% |
+
+First clicks used 1.0% to 9.8% fewer cycles. At clock 3600 the 10-mine reveal fell from 53,671,222 to 48,157,501 cycles and the 217-mine reveal fell from 1,997,880 to 1,978,609. Successful chords across six Easy seeds used 42.1% fewer median paired cycles, including the move of the second chord pass to assembly.
+
+The selector adds CPU work inside assembly. Across 180 interior positions with eight fresh neighbors, the checkpoint enqueue call took 1,237 median cycles and the bitmap enqueue-and-select call took 3,605. With all neighbors revealed, those figures were 1,013 and 1,331. These direct calls cover different amounts of work. The full reveal measurement includes the BASIC stack operations removed by returning a tile directly.
+
+The old 256-entry stack occupied reserved ALTLCD space. The four-byte summary lives in BASIC memory. The tokenized program grew from 6,134 to 6,265 bytes and the resident program, variables and arrays grew by 273 bytes (7,103 to 7,376 on Easy). The 256-byte board and mine list allocations held steady. The benefit on this machine is faster reveals and independence from ALTLCD. Larger boards need separate measurements.
+
 ### Flood-fill neighbor traversal against checkpoint `db29ff8`
 
 For each revealed zero, BASIC prints a blank and calls the existing bounds routine. The [8085 neighbor loop](assembly_subroutines/QUEUE_NEIGHBORS.8085.ASM) walks that rectangle in row-major order, marks eligible tiles as queued and appends their IDs to ALTLCD. BASIC still pops the stack, updates the remaining count, renders each tile and handles chords. The algorithm remains linear in the number of revealed tiles.

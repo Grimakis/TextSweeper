@@ -59,7 +59,7 @@ Performance-critical routines written in 8085 assembly:
 
 - **`CALC_BOUND.8085.ASM`** - Calculate adjacent tile boundaries
 - **`COUNT_ADJACENCY.8085.ASM`** - Fill the adjacency count plane from the mine list
-- **`QUEUE_NEIGHBORS.8085.ASM`** - Queue eligible neighbors of a revealed blank in row-major order
+- **`QUEUE_NEIGHBORS.8085.ASM`** - Track pending reveals with a four-byte group bitmap
 - **`SHIFT_VALID_MINES.8085.ASM`** - Select an eligible tile and record the mine
 - **`LCD_TO_ALTLCD.8085.ASM`** - Copy screen to buffer
 - **`ALTLCD_PRINT.8085.ASM`** - Print buffer to screen

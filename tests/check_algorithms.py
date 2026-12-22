@@ -194,7 +194,8 @@ class BasicAlgorithmTests(unittest.TestCase):
 
     def run_reveal(self, mines, start, *, flags=(), revealed=(), checks=()):
         return HARNESS.basic(
-            [(3200, 3200), (5000, 8160), (12000, 12000), (17000, 17050), *loader_sections(),
+            [*([(55100, 55100)] if 52400 in HARNESS.lines else []),
+             (3200, 3200), (5000, 8160), (12000, 12000), (17000, 17050), *loader_sections(),
              *([(15110, 15120)] if HARNESS.packed_board else [])],
             5000,
             setup=board_setup(mines, start=start, flags=flags, revealed=revealed),
@@ -350,6 +351,45 @@ class BasicAlgorithmTests(unittest.TestCase):
 
 
 class AssemblyAlgorithmTests(unittest.TestCase):
+    def test_queue_neighbors_in_row_order_with_guards(self):
+        if 52400 not in HARNESS.lines:
+            self.skipTest("This revision traverses neighbors in BASIC")
+        entry, board, stack = 0xa0e0, 0xb2fa, 0xbcfc
+        code = HARNESS.machine_code(52400) + HARNESS.machine_code(52401)
+        offsets = HARNESS.machine_code(52402)
+        self.assertEqual(offsets[-1], 0)
+        for operand, target in zip(offsets[:-1:2], offsets[1:-1:2], strict=True):
+            self.assertEqual(struct.unpack_from("<H", code, operand)[0], target)
+            struct.pack_into("<H", code, operand, entry + target)
+
+        for x, y in TILES:
+            with self.subTest(x=x, y=y):
+                bounds = bytes((max(0, x-1), min(WIDTH-1, x+1),
+                                max(0, y-1), min(HEIGHT-1, y+1)))
+                initial = bytearray(i % 9 for i in range(CELLS))
+                initial[y * WIDTH + x] = 128
+                adjacent = sorted(row * WIDTH + col for col, row in neighbors(x, y)
+                                  if (col, row) != (x, y))
+                if x % 2:
+                    for index, mask in zip(adjacent, (32, 64, 128)):
+                        initial[index] |= mask
+                expected = initial.copy()
+                queued = bytearray()
+                for index in adjacent:
+                    if initial[index] < 32:
+                        expected[index] |= 64
+                        queued.append(index)
+                params = struct.pack("<HH", stack, board) + bounds
+                ram, _ = HARNESS.assembly(
+                    code, entry=entry, hl=BUFFER,
+                    memory=((BUFFER, params),
+                            (board-1, b"\x5a" + initial + b"\xa5"),
+                            (stack-1, b"\x5a" + bytes([0xa5]) * 9)),
+                )
+                self.assertEqual(ram[board-1:board+CELLS+1], b"\x5a" + expected + b"\xa5")
+                self.assertEqual(ram[stack-1:stack+9], b"\x5a" + queued + bytes([0xa5]) * (9-len(queued)))
+                self.assertEqual(ram[BUFFER:BUFFER+8], struct.pack("<H", stack+len(queued)) + params[2:])
+
     def test_decoder_round_trips_every_byte(self):
         if 56500 not in HARNESS.lines:
             self.skipTest("This source revision loads decimal DATA")

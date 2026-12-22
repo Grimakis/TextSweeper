@@ -16,7 +16,7 @@ The line numbers below refer to the original BASIC source before packing.
   4020 TM$=TIME$:SE=-10000-3600*VAL(LEFT$(TM$,2))-60*VAL(MID$(TM$,4,2))-VAL(RIGHT$(TM$,2))
   ```
 
-- [x] **Preserve flags during flood fill.** The nested checks at line 8070 skip the flag lookup for cells already processed. The chord routine also checks flags.
+- [x] **Preserve flags during flood fill.** The neighbor routine skips packed values of 32 or greater. The BASIC chord routine also checks flags.
 
   ```basic
   8070 IF S%(TX%,TY%,0)<2 THEN IF S%(TX%,TY%,1)<>1 THEN POKE AL%+W%,TX%:POKE AL%+W%+1,TY%:W%=W%+2:S%(TX%,TY%,0)=S%(TX%,TY%,0)+2
@@ -80,6 +80,24 @@ The review used 24 center-start configurations across four presets and six simul
 | Integer conversion, nested checks and sidebar setup messages | −2.6% |
 
 The integer result includes the effect of variable reuse. The separate 5,336-byte experimental build used a dedicated pointer variable. Benchmark the exact release candidate again. Physical hardware, Tandy 200 and DVI behavior remain unverified.
+
+### Flood-fill neighbor traversal against checkpoint `db29ff8`
+
+For each revealed zero, BASIC prints a blank and calls the existing bounds routine. The [8085 neighbor loop](assembly_subroutines/QUEUE_NEIGHBORS.8085.ASM) walks that rectangle in row-major order, marks eligible tiles as queued and appends their IDs to ALTLCD. BASIC still pops the stack, updates the remaining count, renders each tile and handles chords. The algorithm remains linear in the number of revealed tiles.
+
+All 26 paired Model 100 ROM runs matched the checkpoint's ordered mine list, board state and display. The [setup benchmark](tools/README.md#benchmark-first-click-setup) used CLI 0.15.0 and VirtualT `8cea0d1`. The reveal interval includes BASIC rendering and the return to keyboard polling.
+
+| Phase | Median change in cycles |
+| --- | ---: |
+| Title startup | +9.5% |
+| Board preparation | +3.7% |
+| First-click setup | −0.1% |
+| Reveal | −55.7% |
+| Whole first click | −45.1% |
+
+Every first click improved, by 3.4% to 61.1%. At clock 3600 the 10-mine reveal fell from 142,128,906 to 53,671,222 cycles. The 217-mine reveal fell from 2,696,806 to 1,997,880 cycles. Large openings benefit most because the interpreter previously computed an address and read a packed byte for each neighbor of every blank.
+
+The new routine loads at startup. The tokenized build grew from 5,925 to 6,134 bytes. The resident BASIC program, variables and arrays grew by 310 bytes at the first post-reveal poll. Board and mine-list allocation stayed the same.
 
 ## 4. Pack the 32×8 board
 

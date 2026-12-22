@@ -68,7 +68,7 @@ This document describes all variables used in TextSweeper, their types, purposes
 
 ### `N`, `N%`
 - **Type:** Floating point for `N`, integer for `N%`
-- **Purpose:** Global loop counters. `N` also holds temporary addresses in flood fill.
+- **Purpose:** Global loop counters.
 
 ### `C`
 - **Type:** Floating point
@@ -153,7 +153,7 @@ This document describes all variables used in TextSweeper, their types, purposes
 ### Packed board temporaries
 
 - `BP%` is the current board or list base address, `BA%` is the tile address, and `ST%` is the byte read from it.
-- `TI%` is the tile ID and `TP%` holds the row offset during flood expansion. `C%` holds the popped tile's count and `CC%` holds the chord target's count.
+- `TI%` is the tile ID. `C%` holds the popped tile's count and `CC%` holds the chord target's count.
 - Line 15110 initializes the scalars needed by board operations and the quit prompt so creating them later cannot shift BASIC arrays while an address is cached.
 
 ## Arrays
@@ -175,6 +175,11 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Type:** Integer array providing `MN%` bytes for tile IDs, rounded up to an even payload size.
 - **Order:** The selector appends IDs in draw order. The count and loss routines read only the first `MN%` bytes.
 - **Coordinates:** `x = id AND 31` and `y = id \ 32`.
+
+### `NB%(48)`
+
+- BASIC passes the next free ALTLCD address in element 0, the board base in element 1 and the clipped X and Y bounds in elements 2 and 3. The routine advances element 0 by one byte per push. BASIC subtracts `AL%` to recover the new stack depth.
+- Element 4 starts the 80-byte neighbor routine, followed by nine relocation bytes and one padding byte. The board and code arrays move together when BASIC creates scalars. Line 8030 uses a change in the board address to trigger relocation on the first expansion or after a move.
 
 ### `XY%(55)`
 - **Type:** Integer Array

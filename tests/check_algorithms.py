@@ -39,17 +39,52 @@ def adjacency_loader():
     return loader_sections(), ("GOSUB 50000",)
 
 
+def board_shape():
+    return "127" if HARNESS.packed_board else "31,7,2"
+
+
+def mine_shape(count):
+    return str((count - 1) // 2) if HARNESS.packed_board else f"{count - 1},1"
+
+
+def mine_setup(index, x, y):
+    if HARNESS.packed_board:
+        return f"POKE VARPTR(MI%(0))+{index},{y * WIDTH + x}"
+    return f"MI%({index},0)={x}:MI%({index},1)={y}"
+
+
+def cursor_setup(x, y):
+    suffix = "%" if HARNESS.packed_board else ""
+    return f"X{suffix}={x}:Y{suffix}={y}"
+
+
+def packed_tile_address(x, y):
+    return f"VARPTR(S%(0))+{y * WIDTH + x}"
+
+
 def board_setup(mines, *, start, flags=(), revealed=()):
     counts = count_neighbors(mines)
     x, y = start
     setup = [
         "GOSUB 50000:AL%=-832:YO%=40",
-        f"DIM S%(31,7,2),MI%({len(mines) - 1},1),ME$(1)",
+        f"DIM S%({board_shape()}),MI%({mine_shape(len(mines))}),ME$(1)",
         f'MN%={len(mines)}:MC%={CELLS-len(mines)-len(revealed)}:ME$(1)="   LOSE!"',
-        f"X={x}:Y={y}",
+        cursor_setup(x, y),
         # First-click setup creates these before reveal caches XY% addresses.
         "N=0:TX%=0:TY%=0",
     ]
+    if HARNESS.packed_board:
+        setup.insert(1, "GOSUB 15110")
+        for index, (x, y) in enumerate(sorted(mines)):
+            setup.append(mine_setup(index, x, y))
+        mine_set, flag_set, revealed_set = map(set, (mines, flags, revealed))
+        for (x, y), count in zip(TILES, counts, strict=True):
+            tile = (x, y)
+            value = count + 16 * (tile in mine_set) + 32 * (tile in flag_set) + 128 * (tile in revealed_set)
+            if value:
+                setup.append(f"POKE {packed_tile_address(x, y)},{value}")
+        return setup
+
     for index, (x, y) in enumerate(sorted(mines)):
         setup.append(f"S%({x},{y},0)=1:MI%({index},0)={x}:MI%({index},1)={y}")
     for (x, y), count in zip(TILES, counts, strict=True):
@@ -85,7 +120,9 @@ class BasicAlgorithmTests(unittest.TestCase):
         for fixture in fixtures["basic"]:
             with self.subTest(name=fixture["name"]):
                 sections = fixture["sections"]
-                setup = fixture.get("setup", [])
+                setup = fixture.get("packed_setup", fixture.get("setup", [])) if HARNESS.packed_board else fixture.get("setup", [])
+                if HARNESS.packed_board and fixture.get("packed_setup"):
+                    sections = [*sections, (15110, 15120)]
                 if "adjacency" in fixture:
                     loader, initialize = adjacency_loader()
                     sections = [*sections, *loader]
@@ -114,9 +151,9 @@ class BasicAlgorithmTests(unittest.TestCase):
             (x, y) for y in range(2, 5) for x in range(15, 18)
         }
         loader, initialize = adjacency_loader()
-        setup = [f"DIM S%(31,7,2),MI%({len(mines) - 1},1):MN%={len(mines)}", *initialize]
+        setup = [f"DIM S%({board_shape()}),MI%({mine_shape(len(mines))}):MN%={len(mines)}", *initialize]
         setup += [
-            f"MI%({index},0)={x}:MI%({index},1)={y}"
+            mine_setup(index, x, y)
             for index, (x, y) in enumerate(sorted(mines))
         ]
         snapshot = HARNESS.basic(
@@ -127,20 +164,25 @@ class BasicAlgorithmTests(unittest.TestCase):
         self.assertEqual(snapshot.board[:2 * CELLS], (0,) * (2 * CELLS))
 
     def test_mine_generation_excludes_start_and_is_repeatable(self):
-        sections = [(4010, 4200), *loader_sections()]
+        end = 4220 if HARNESS.packed_board else 4200
+        sections = [(4010, end), *loader_sections()]
+        if HARNESS.packed_board:
+            sections.append((15110, 15120))
         if 55100 in HARNESS.lines:
             sections.append((55100, 55110 if 55110 in HARNESS.lines else 55100))
         for x, y, mines, clock in ((0, 0, 10, 0), (31, 3, 52, 3600), (16, 3, 217, 86399)):
             with self.subTest(start=(x, y), mines=mines, clock=clock):
                 setup = [
                     "GOSUB 50000",
-                    f"DIM S%(31,7,2),MI%({mines - 1},1):X={x}:Y={y}:MN%={mines}",
+                    f"DIM S%({board_shape()}),MI%({mine_shape(mines)}):{cursor_setup(x, y)}:MN%={mines}",
                 ]
+                if HARNESS.packed_board:
+                    setup.insert(1, "GOSUB 15110")
                 first, repeated = (
                     HARNESS.basic(
                         sections, 4010, setup=setup, clock=clock,
                         checks=(f"J%={mines + len(neighbors(x, y))}", "M=1"),
-                        return_after=4200,
+                        return_after=end,
                     )
                     for _ in range(2)
                 )
@@ -152,7 +194,8 @@ class BasicAlgorithmTests(unittest.TestCase):
 
     def run_reveal(self, mines, start, *, flags=(), revealed=(), checks=()):
         return HARNESS.basic(
-            [(3200, 3200), (5000, 8160), (12000, 12000), (17000, 17050), *loader_sections()],
+            [(3200, 3200), (5000, 8160), (12000, 12000), (17000, 17050), *loader_sections(),
+             *([(15110, 15120)] if HARNESS.packed_board else [])],
             5000,
             setup=board_setup(mines, start=start, flags=flags, revealed=revealed),
             exits={2915: "QE%=1", 3000: "QE%=0", 12200: "QE%=2"},
@@ -243,13 +286,24 @@ class BasicAlgorithmTests(unittest.TestCase):
         mines, start = {(0, 0)}, (1, 1)
         snapshot = self.run_reveal(
             mines, start, flags={(1, 0)}, revealed={start},
-            checks=('ME$(1)="   LOSE!"', "QE%=2", "S%(1,0,1)=1"),
+            checks=('ME$(1)="   LOSE!"', "QE%=2"),
         )
         self.assertEqual(snapshot.char(0, 0), ord("*"))
+        self.assertEqual(snapshot.field(1, 0, 1), 1)
 
     def test_flag_toggle_ignores_revealed_cells(self):
         for state, display, expected in ((0, 0, 1), (0, 1, 0), (2, 49, 49)):
             with self.subTest(state=state, display=display):
+                if HARNESS.packed_board:
+                    before = 129 if state == 2 else 3 + 32 * display
+                    after = 129 if state == 2 else 3 + 32 * expected
+                    HARNESS.basic(
+                        [(3600, 3620), (15110, 15120)], 3600,
+                        setup=("GOSUB 15110:DIM S%(127):" + cursor_setup(0, 0), f"POKE VARPTR(S%(0)),{before}"),
+                        exits={3000: "QE%=1"},
+                        checks=(f"PEEK(VARPTR(S%(0)))={after}", "QE%=1"),
+                    )
+                    continue
                 HARNESS.basic(
                     [(3600, 3620)], 3600,
                     setup=("DIM S%(31,7,2)", f"S%(0,0,0)={state}:S%(0,0,1)={display}"),
@@ -266,8 +320,8 @@ class BasicAlgorithmTests(unittest.TestCase):
         ):
             with self.subTest(line=line, initial=initial):
                 HARNESS.basic(
-                    [(line, line)], line, setup=(f"X={initial[0]}:Y={initial[1]}",),
-                    exits={3000: "QE%=1"}, checks=(f"X={expected[0]}", f"Y={expected[1]}"),
+                    [(line, line)], line, setup=(cursor_setup(*initial),),
+                    exits={3000: "QE%=1"}, checks=tuple(cursor_setup(*expected).split(":")),
                 )
 
     def test_preset_and_custom_difficulty_bounds(self):
@@ -362,6 +416,9 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                 self.assertEqual(ram[BUFFER - 1 : BUFFER + 7], expected)
 
     def test_generate_tile_array_at_two_code_addresses(self):
+        if HARNESS.packed_board:
+            self.assertNotIn(51000, HARNESS.lines)
+            return
         for entry in (CODE, CODE + 0x100):
             with self.subTest(entry=hex(entry)):
                 code = HARNESS.machine_code(51000)
@@ -407,7 +464,46 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                     self.assertEqual(ram[RESULT + 2], 0xa5)
                     self.assertEqual(ram[BUFFER - 1 : BUFFER + 513], b"\x5a" + pool + b"\xa5")
 
+    def test_packed_selector_preserves_flags_and_records_tile_ids(self):
+        if not HARNESS.packed_board:
+            self.skipTest("Requires the packed board")
+        entry, plane, cursor = 0xa0f0, 0xb8f0, 0xbcff
+        code = HARNESS.machine_code(52000) + HARNESS.machine_code(52001)
+        offsets = HARNESS.machine_code(52002)
+        self.assertEqual(offsets[-1], 0)
+        for operand, destination in zip(offsets[:-1:2], offsets[1:-1:2], strict=True):
+            self.assertEqual(struct.unpack_from("<H", code, operand)[0], destination)
+            struct.pack_into("<H", code, operand, entry + destination)
+
+        for protected, mines, ranks in (
+            (set(), set(), (0, 255)),
+            ({0, 1, 2, 32, 33, 34, 64, 65, 66}, {31, 127}, range(245)),
+            (set(range(255)), set(), (0,)),
+        ):
+            state = bytes(0x20 | (0x40 if i in protected else 0) | (0x10 if i in mines else 0)
+                          for i in range(CELLS))
+            eligible = [i for i in range(CELLS) if i not in protected and i not in mines]
+            for rank in ranks:
+                with self.subTest(rank=rank, protected=len(protected), mines=len(mines)):
+                    index = eligible[rank]
+                    ram, _ = HARNESS.assembly(
+                        code, entry=entry, accumulator=rank, hl=RESULT,
+                        memory=(
+                            (RESULT, struct.pack("<2H", plane, cursor)),
+                            (plane - 1, b"\x5a" + state + b"\xa5"),
+                            (cursor - 1, b"\x5a\xff\xa5"),
+                        ),
+                    )
+                    expected = bytearray(state)
+                    expected[index] |= 0x10
+                    self.assertEqual(ram[plane - 1:plane + CELLS + 1], b"\x5a" + expected + b"\xa5")
+                    self.assertEqual(ram[cursor - 1:cursor + 2], bytes((0x5a, index, 0xa5)))
+                    self.assertEqual(struct.unpack_from("<2H", ram, RESULT), (plane, cursor + 1))
+
     def test_selector_records_the_mine_and_advances_both_cursors(self):
+        if HARNESS.packed_board:
+            self.skipTest("This revision uses the packed mine list")
+
         if 52002 not in HARNESS.lines:
             self.skipTest("This revision records mines in BASIC")
         entry, plane, x_cursor, y_cursor = 0xa0f0, 0xb801, 0xbcff, 0xbeff
@@ -430,12 +526,13 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                 with self.subTest(excluded=len(excluded), rank=rank):
                     index = eligible[rank]
                     x, y = TILES[index]
+                    initial = bytes(2 * CELLS)
                     ram, _ = HARNESS.assembly(
                         code, entry=entry, accumulator=rank, hl=RESULT,
                         memory=(
                             (RESULT, struct.pack("<4H", BUFFER, plane, x_cursor, y_cursor)),
                             (BUFFER - 1, b"\x5a" + pool + b"\xa5"),
-                            (plane - 1, b"\x5a" + bytes(512) + b"\xa5"),
+                            (plane - 1, b"\x5a" + initial + b"\xa5"),
                             (x_cursor - 1, b"\x5a\xff\xff\xa5"),
                             (y_cursor - 1, b"\x5a\xff\xff\xa5"),
                         ),
@@ -445,9 +542,11 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                         ram[BUFFER - 1 : BUFFER + 513],
                         b"\x5a" + pool[:slot] + b"\xff\xff" + pool[slot + 2:] + b"\xa5",
                     )
-                    status = bytearray(512)
+                    status = bytearray(initial)
                     status[slot] = 1
-                    self.assertEqual(ram[plane - 1 : plane + 513], b"\x5a" + status + b"\xa5")
+                    self.assertEqual(
+                        ram[plane - 1 : plane + len(initial) + 1], b"\x5a" + status + b"\xa5"
+                    )
                     for cursor, coordinate in ((x_cursor, x), (y_cursor, y)):
                         self.assertEqual(ram[cursor - 1 : cursor + 3], bytes((0x5a, coordinate, 0, 0xa5)))
                     self.assertEqual(

@@ -112,6 +112,10 @@ class AlgorithmHarness:
             raise AssertionError(f"Expected 32 KiB of RAM, received {len(ram)} bytes")
         return bytes(0x8000) + ram, int(result.stderr)
 
+    @property
+    def packed_board(self):
+        return self.lines.get(16070, "").startswith("DIM S%(127)")
+
     def adjacency(self, mines):
         entry = 0xa0df  # Jump destinations span two pages.
         plane, parameters, mine_list = 0xb1e1, 0xb400, 0xb500
@@ -126,17 +130,26 @@ class AlgorithmHarness:
 
         x_words = b"".join(struct.pack("<H", x) for x, _ in mines)
         y_words = b"".join(struct.pack("<H", y) for _, y in mines)
-        mine_buffer = b"\x5a" + x_words + y_words + b"\xa5"
+        ids = bytes(32 * y + x for x, y in mines)
+        mine_buffer = b"\x5a" + (ids if self.packed_board else x_words + y_words) + b"\xa5"
+        # Every packed tile starts with state bits set to test that counting preserves them.
+        initial = bytes([0x30] * 256) if self.packed_board else bytes(512)
+        plane_end = plane + len(initial)
         ram, cycles = self.assembly(
             code, entry=entry, accumulator=len(mines), hl=parameters,
             memory=(
-                (plane - 1, b"\x5a" + bytes(512) + b"\xa5"),
+                (plane - 1, b"\x5a" + initial + b"\xa5"),
                 (mine_list - 1, mine_buffer),
                 (parameters, struct.pack("<HH", plane, mine_list)),
             ),
         )
-        if ram[plane - 1] != 0x5a or ram[plane + 512] != 0xa5:
+        if ram[plane - 1] != 0x5a or ram[plane_end] != 0xa5:
             raise AssertionError("Adjacency wrote outside the count plane")
         if ram[mine_list - 1 : mine_list - 1 + len(mine_buffer)] != mine_buffer:
             raise AssertionError("Adjacency changed the input mine buffer")
+        if self.packed_board:
+            output = ram[plane:plane_end]
+            if any(tile & 0xf0 != 0x30 for tile in output):
+                raise AssertionError("Adjacency modified the packed state bits")
+            return tuple(tile & 15 for tile in output), cycles
         return struct.unpack_from("<256H", ram, plane), cycles

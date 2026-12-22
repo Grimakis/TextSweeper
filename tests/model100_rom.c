@@ -201,10 +201,18 @@ static unsigned integer_array(uchar first, uchar second) {
 }
 
 static void snapshot(void) {
-    printf("%u %llu\n", time_reads, (unsigned long long)cycle_delta);
-    print_hex(LCD, LCD_LENGTH);
     unsigned board = integer_array('S', 0);
-    if (board && read_word(board + 3) == 1543) print_hex(board + 12, 1536);
+    unsigned mines = integer_array('M', 'I');
+    unsigned pool = integer_array('M', 'A');
+    unsigned board_record = board ? 5 + read_word(board + 3) : 0;
+    unsigned mine_record = mines ? 5 + read_word(mines + 3) : 0;
+    unsigned pool_record = pool ? 5 + read_word(pool + 3) : 0;
+    printf("%u %llu %u %u\n", time_reads, (unsigned long long)cycle_delta,
+        board_record + mine_record + pool_record, read_word(ARRAY_END) - PROGRAM);
+    print_hex(LCD, LCD_LENGTH);
+    unsigned size = board ? read_word(board + 3) : 0;
+    if (size == 1543) print_hex(board + 12, 1536);
+    else if (size == 259) print_hex(board + 8, 256);
     else putchar('\n');
 }
 
@@ -309,14 +317,27 @@ int main(int argc, char **argv) {
     if (setup_line) {
         if (!setup_start || !reveal_start) fail("Benchmark did not reach both BASIC lines");
         unsigned mines = integer_array('M', 'I');
-        if (!mines || gBaseMemory[mines + 5] != 2) fail("Benchmark could not find the mine list");
+        if (!mines) fail("Benchmark could not find the mine list");
         unsigned size = read_word(mines + 3);
-        if (size <= 5 || (size - 5) % 4) fail("Invalid benchmark mine list");
         fprintf(stderr, "%llu %llu %llu\n", (unsigned long long)startup_cycles,
             (unsigned long long)(reveal_start - setup_start),
             (unsigned long long)(cycle_delta - reveal_start));
-        for (unsigned address = mines + 10; address < mines + 5 + size; address++) {
-            fprintf(stderr, "%02x", gBaseMemory[address]);
+        if (gBaseMemory[mines + 5] == 1) {
+            /* Normalize the packed list to X words followed by Y words for the benchmark. */
+            unsigned board = integer_array('S', 0);
+            unsigned count = 0;
+            if (!board || read_word(board + 3) != 259) fail("Expected a packed board");
+            for (unsigned tile = 0; tile < 256; tile++) {
+                if (gBaseMemory[board + 8 + tile] & 0x10) count++;
+            }
+            if (size != 3 + ((count + 1) & ~1u)) fail("Invalid packed mine list size");
+            for (unsigned i = 0; i < count; i++) fprintf(stderr, "%02x00", gBaseMemory[mines + 8 + i] & 31);
+            for (unsigned i = 0; i < count; i++) fprintf(stderr, "%02x00", gBaseMemory[mines + 8 + i] >> 5);
+        } else {
+            if (gBaseMemory[mines + 5] != 2 || size <= 5 || (size - 5) % 4) fail("Invalid benchmark mine list");
+            for (unsigned address = mines + 10; address < mines + 5 + size; address++) {
+                fprintf(stderr, "%02x", gBaseMemory[address]);
+            }
         }
         fputc('\n', stderr);
     }

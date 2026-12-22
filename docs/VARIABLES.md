@@ -50,14 +50,14 @@ This document describes all variables used in TextSweeper, their types, purposes
 
 ## Cursor Position
 
-### `X`
+### `X%`
 - **Type:** Integer
 - **Purpose:** Current cursor X coordinate (column)
 - **Range:** 0 to 31
 - **Initial:** 16 (center of field)
 - **Movement:** Lines 3500-3560
 
-### `Y`
+### `Y%`
 - **Type:** Integer
 - **Purpose:** Current cursor Y coordinate (row)
 - **Range:** 0 to 7
@@ -97,8 +97,9 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Purpose:** Stack pointer (write offset into ALTLCD buffer)
 - **Range:** 0 to ~512 (grows by 2 per push)
 - **Operations:**
-  - **Push:** `POKE AL%+W%,X:POKE AL%+W%+1,Y:W%=W%+2`
-  - **Pop:** `W%=W%-2:CX%=PEEK(AL%+W%):CY%=PEEK(AL%+W%+1)`
+  - **Push:** Store the tile ID at `AL%+W%`, then increment `W%`.
+  - **Pop:** Decrement `W%` and read the tile ID from `AL%+W%`.
+  - Each tile uses one byte. The 320-byte Model 100/102 buffer can hold all 256 tiles.
 - **Used in:** Lines 5010, 5060, 7300, 8070, 8160, 17020, 17035, 17050
 
 ### `FC%`
@@ -149,57 +150,31 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Range:** Starts at 4–9 depending on the first-click location and grows by one per mine
 - **Used in:** Lines 4016–4017 and 4065
 
+### Packed board temporaries
+
+- `BP%` is the current board or list base address, `BA%` is the tile address, and `ST%` is the byte read from it.
+- `TI%` is the tile ID and `TP%` holds the row offset during flood expansion. `C%` holds the popped tile's count and `CC%` holds the chord target's count.
+- Line 15110 initializes the scalars needed by board operations and the quit prompt so creating them later cannot shift BASIC arrays while an address is cached.
+
 ## Arrays
 
-### `AC%(58)`
-- **Type:** Integer array with 118 bytes of payload
-- **Purpose:** Parameter block and relocatable adjacency-counting code
-- **Layout:** Element 0 points to `S%(0,0,2)` and element 1 points to `MI%(0,0)`. The 98-byte routine starts at element 2. A 15-byte relocation table follows it.
-- **Lifetime:** Allocated after the game arrays at difficulty selection. Line 4600 relocates the jumps and lines 4640–4660 fill the parameters and call the routine. The count plane starts at zero and keeps the BASIC convention of counting a mine in its own cell.
+### `AC%(54)`
+- **Type:** Integer array with 110 bytes of payload
+- **Layout:** Element 0 points to `S%(0)` and element 1 points to `MI%(0)`. The 90-byte adjacency routine starts at element 2, followed by a 15-byte relocation table and one padding byte.
+- **Lifetime:** Loaded at difficulty selection and relocated on the first reveal. The routine increments only the count portion of each tile and preserves the state flags.
 
-### `S%(31,7,2)`
-- **Type:** 3D Integer Array
-- **Dimensions:** 32 columns × 8 rows × 3 attributes
-- **Size:** 768 elements
-- **Declared:** Line 16070
-- **Purpose:** Complete game state for each cell
+### `S%(127)`
+- **Type:** Integer array providing 256 contiguous bytes, one per tile.
+- **Address:** `VARPTR(S%(0)) + 32*y + x`.
+- **Masks:** 15 for the count, 16 for a mine, 32 for a flag, 64 for a queued reveal, and 128 for a revealed tile.
+- **Count:** Safe tiles store 0–8. The adjacency routine also counts a mine's contribution to its own tile, so a mine tile may have a count of 9.
+- **First click:** Bit 64 temporarily protects the clipped opening footprint during mine placement. Line 4220 clears this temporary protection and preserves flags before reveal starts.
+- **Display:** Covered, flagged, blank, and numbered characters are derived from the byte.
 
-**Index 0 - Reveal State:**
-- `0` = Hidden, not queued
-- `1` = Hidden, contains mine
-- `2` = Revealed, not queued
-- `3` = Revealed, contains mine (game over state)
-- `+2` modifier = queued for reveal in flood-fill
-
-**Index 1 - Flag/Display State:**
-- `0` = Unflagged (shows as 239/CHR$(239))
-- `1` = Flagged (shows as 255/CHR$(255))
-- `2` = Queued for reveal
-- `32` = Revealed as blank (space)
-- `48-56` = Revealed with count '0'-'8' (ASCII)
-
-**Index 2 - Mine Adjacency Count:**
-- `0` = No adjacent mines
-- `1-8` = Number of adjacent mines
-
-### `MI%(MN%-1,1)`
-- **Type:** 2D Integer Array
-- **Dimensions:** MN% rows × 2 columns
-- **Declared:** Line 16076
-- **Purpose:** Index of mine coordinates
-- **Index 0:** X coordinate (0-31)
-- **Index 1:** Y coordinate (0-7)
-- **Used in:** Mine placement (4110), mine reveal (12000)
-
-### `MA%(255)`
-- **Type:** Integer Array
-- **Size:** 256 elements
-- **Declared:** Line 51010
-- **Purpose:** Mine pool - available positions for mine placement
-- **Values:**
-  - `-1` = Position excluded or already used
-  - Available positions store X in the low byte and Y in the high byte
-- **Used in:** Lines 4017 (exclude cursor area), 4066 (mine selection), 4110 (mark used)
+### `MI%((MN%-1)\2)`
+- **Type:** Integer array providing `MN%` bytes for tile IDs, rounded up to an even payload size.
+- **Order:** The selector appends IDs in draw order. The count and loss routines read only the first `MN%` bytes.
+- **Coordinates:** `x = id AND 31` and `y = id \ 32`.
 
 ### `XY%(55)`
 - **Type:** Integer Array
@@ -215,27 +190,10 @@ This document describes all variables used in TextSweeper, their types, purposes
   - `XY%(22)` through `XY%(37)` hold the 32-byte relocator. Element 37 holds its loop destination.
   - `XY%(38)` through `XY%(55)` hold the 35-byte decoder and one padding byte. Element 43 holds the output address and element 54 holds the loop destination.
 
-### `MG%(12)`
-- **Type:** Integer Array
-- **Size:** 13 elements
-- **Declared:** Line 51010
-- **Purpose:** Mine generation assembly routine storage
-- **Layout:**
-  - Elements 0-2: Assembly code (start)
-  - Element 3: Runtime jump address (updated in line 4013)
-  - Elements 4+: Assembly code (continuation)
-- **Code Size:** 25 bytes
-- **Jump Updates:** Element 7 and 11 (line 4032)
-
-### `TS%(51)`
-- **Type:** Integer array with 104 bytes of payload
-- **Declared:** Line 52010
-- **Purpose:** Select and record one mine from its rank among the remaining eligible cells
-- **Layout:**
-  - Elements 0–1 hold the pool and board status-plane addresses.
-  - Elements 2–3 hold the write addresses for the next X and Y words in `MI%`. The routine advances both after writing.
-  - Element 4 starts the 88-byte relocatable routine, followed by a seven-byte relocation table.
-- **Used in:** Line 4066
+### `TS%(24)`
+- **Type:** Integer array with 50 bytes of payload.
+- **Layout:** Element 0 points to the packed board, element 1 holds the next write address in the mine list, and element 2 starts the 39-byte selector. The seven-byte relocation table follows.
+- **Use:** Line 4066 calls the selector once for each mine. The selector scans the board in row-major order and skips tiles with a mine or temporary protection bit.
 
 ### `ME$(6)`
 - **Type:** String Array
@@ -302,7 +260,7 @@ This document describes all variables used in TextSweeper, their types, purposes
 ### `T%`
 - **Type:** Integer
 - **Purpose:** Temporary character code for display
-- **Used in:** Lines 18010–18040. Revealed tiles use the cached character in `S%(X,Y,1)`.
+- **Used in:** Lines 18010–18040. Revealed tiles use the count in the packed board byte.
 
 ### `A$`
 - **Type:** String
@@ -370,6 +328,6 @@ This document describes all variables used in TextSweeper, their types, purposes
 ## Memory Optimization Notes
 
 1. **Integer Usage:** Nearly all variables use `%` (integer) suffix for faster arithmetic on 8085 CPU
-2. **Array Reuse:** Assembly code stored in same arrays as parameters (XY%, MG%, TS%)
+2. **Array Reuse:** Assembly code stored in same arrays as parameters (XY%, TS%, AC%)
 3. **Stack in ALTLCD:** Reuses screen buffer memory for flood-fill stack to save RAM
 4. **String Minimization:** Strings avoided in loops; CHR$ arithmetic preferred over string operations

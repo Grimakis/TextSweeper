@@ -59,13 +59,12 @@ Performance-critical routines written in 8085 assembly:
 
 - **`CALC_BOUND.8085.ASM`** - Calculate adjacent tile boundaries
 - **`COUNT_ADJACENCY.8085.ASM`** - Fill the adjacency count plane from the mine list
-- **`GENERATE_TILE_ARRAY.8085.ASM`** - Generate initial mine pool
 - **`SHIFT_VALID_MINES.8085.ASM`** - Select an eligible tile and record the mine
 - **`LCD_TO_ALTLCD.8085.ASM`** - Copy screen to buffer
 - **`ALTLCD_PRINT.8085.ASM`** - Print buffer to screen
 
 ### Documentation
-- **[Algorithm audit](docs/ALGORITHMS.md)** — Current algorithms, runtime bounds, and optimization proposals
+- **[Algorithm audit](docs/ALGORITHMS.md)** — Baseline algorithms, runtime bounds, and optimization proposals
 - **`docs/VARIABLES.md`** - Comprehensive variable reference
 - **`CHANGELOG.md`** - Version history and release notes
 - **`LICENSE`** - Freeware license terms
@@ -99,7 +98,7 @@ Assembly subroutines are stored as DATA statements in the BASIC code and loaded 
 ### Memory Layout
 - **Screen buffer**: ALTLCD at -832 (M100/102) or -2128 (M200)
 - **Assembly routines**: Loaded dynamically into BASIC arrays
-- **Game state**: 3D array S%(31,7,2) stores reveal state, flags, and mine counts
+- **Game state**: `S%(127)` stores one byte per tile, with flags and the adjacent mine count
 
 See [docs/VARIABLES.md](docs/VARIABLES.md) for complete memory and variable documentation.
 

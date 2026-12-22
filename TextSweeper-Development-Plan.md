@@ -81,11 +81,25 @@ The review used 24 center-start configurations across four presets and six simul
 
 The integer result includes the effect of variable reuse. The separate 5,336-byte experimental build used a dedicated pointer variable. Benchmark the exact release candidate again. Physical hardware, Tandy 200 and DVI behavior remain unverified.
 
-## 4. Reduce memory if the measurements justify it
+## 4. Pack the 32×8 board
 
-- [ ] Encode a tile as `32 * Y + X`. One byte per stack entry lets all 256 positions fit in the 320-byte Model 100 ALTLCD buffer. Use a stack depth counter that can represent 256.
-- [ ] Prototype a 256-byte board in assembly. Use bits 0–3 for the adjacent count and bits 4–7 for mine, revealed, flagged and queued state. Compare total RAM and program size with the existing 1,536-byte board.
-- [ ] Consider partial Fisher–Yates for memory savings. Keep eligible positions, selected mines and first-click exclusions in separate ranges of one pool. Remove `MI%` only once the selected range supports adjacency and loss display.
-- [ ] Measure actual free RAM. The combined board, candidate pool and mine-list changes could save 1,576–2,404 bytes of array payload across 10–217 mines before code and metadata costs.
+The prototype packs count and state into one byte per tile. It selects mines directly from that board in the original rank order, using the queue bit temporarily to protect the first-click footprint. The mine list and reveal stack store one-byte tile IDs. The separate 512-byte candidate pool is gone.
+
+Compared with `69fd19c`, all 26 paired Model 100 ROM cases matched the ordered mine list, logical board state and visible display. The benchmark used the pinned 0.15.0 CLI and VirtualT revision `8cea0d1`.
+
+| Measurement | Packed result |
+| --- | --- |
+| Board state payload | 1,536 → 256 bytes (83.3% less) |
+| Board, mine list and candidate pool including BASIC array headers | 2,118 → 282 bytes at 10 mines and 2,946 → 490 bytes at 217 mines (86.7% and 83.4% less) |
+| Entire resident BASIC program, variables and arrays at first reveal | 8,595 → 6,773 bytes at 10 mines and 9,423 → 6,981 bytes at 217 mines |
+| Median cycle change | Startup −5.9%, board preparation −8.3%, setup −4.3%, reveal −3.3% |
+| Whole first click | Median −3.4%, ranging from −15.0% to +7.6% |
+| Tokenized artifact size | 5,865 → 5,925 bytes |
+
+Resident BASIC figures exclude the string heap and the reserved ALTLCD area. Separate measurements on 36 fixed mine lists put the median adjacency-only cycle change at −10.7%. [Benchmark commands](tools/README.md#benchmark-first-click-setup)
+
+An additional 36 corner and edge openings matched the baseline board, mine order and display. Across six Easy seeds, a flag toggle rose from about 152,000 to 164,000 median cycles. Chord and bottom-row redraw costs fell by 21.8% and 3.6%, respectively, using the median paired deltas.
+
+For a future 32×16 board, widen tile IDs, ranks and mine counts where required, parameterize the bounds and stride, and allocate a reveal stack sized for the expanded board. The 32×8 byte layout remains sufficient for each tile's state.
 
 Defer the C rewrite, one-pass chording and row-offset tables until a benchmark supports them. Avoid caching array addresses across BASIC allocations that can move the arrays.

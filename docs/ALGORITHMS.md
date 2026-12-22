@@ -1,8 +1,8 @@
 # TextSweeper algorithm audit
 
-The clearest asymptotic improvement is in mine placement. The current selector can inspect the entire tile pool for each mine. Partial Fisher–Yates makes each draw constant-time after pool construction. An order-statistic selector is the better fit if the same clock seed and first click must continue producing the same ordered mine list. Adjacency counting and flood fill already scale linearly with the work they perform.
+The clearest asymptotic improvement is in mine placement. The baseline selector can inspect the entire tile pool for each mine. Partial Fisher–Yates makes each draw constant-time after pool construction. An order-statistic selector is the better fit if the same clock seed and first click must continue producing the same ordered mine list. Adjacency counting and flood fill already scale linearly with the work they perform.
 
-This audit describes the current 2.7.6 development source. Numbered BASIC entries refer to the statement numbers in the listing. [BASIC source](../src/TSWEEP.DO)
+This audit describes the three-plane baseline at commit `69fd19c`. Numbered BASIC entries refer to statement numbers in that revision. [Packed board prototype and benchmark](../TextSweeper-Development-Plan.md#4-pack-the-328-board)
 
 ## Cost model
 

@@ -8,6 +8,11 @@ setup = [
     "MI%(0,0)=0:MI%(0,1)=0",
 ]
 
+packed_setup = [
+    "DIM S%(127),MI%(0):MN%=1",
+    "POKE VARPTR(MI%(0)),0",
+]
+
 [basic.adjacency]
 default = 0
 cells = [[0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]]
@@ -65,3 +70,7 @@ setup = [
     "S%(2,7,0)=2:S%(2,7,1)=56:S%(2,7,2)=8",
 ]
 screen = [{ row = 7, column = 0, bytes = [255, 32, 56, 239] }]
+packed_setup = [
+    "GOSUB 15110:DIM S%(127):YO%=40",
+    "POKE VARPTR(S%(0))+224,32:POKE VARPTR(S%(0))+225,128:POKE VARPTR(S%(0))+226,136",
+]

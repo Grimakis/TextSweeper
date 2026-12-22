@@ -40,6 +40,9 @@ class Snapshot:
     cycles: int
     screen: bytes
     board: tuple[int, ...]
+    board_bytes: int
+    board_array_bytes: int
+    resident_basic_bytes: int
 
     def char(self, x, y):
         return self.screen[y * 40 + x]
@@ -69,9 +72,20 @@ def parse_snapshots(output):
     lines = output.splitlines()
     snapshots = []
     for timing, screen, board in zip(lines[::3], lines[1::3], lines[2::3], strict=True):
-        clock_reads, cycles = map(int, timing.split())
-        state = struct.unpack("<768h", bytes.fromhex(board)) if board else ()
-        snapshots.append(Snapshot(clock_reads, cycles, bytes.fromhex(screen), state))
+        clock_reads, cycles, board_array_bytes, resident_basic_bytes = map(int, timing.split())
+        payload = bytes.fromhex(board)
+        if len(payload) == CELLS:
+            counts = tuple(tile & 15 for tile in payload)
+            status = tuple(int(bool(tile & 16)) + (2 if tile & 192 else 0)
+                           for tile in payload)
+            display = tuple(((48 + count if count else 32) if tile & 128
+                             else 1 if tile & 32 else 0)
+                            for tile, count in zip(payload, counts, strict=True))
+            state = status + display + counts
+        else:
+            state = struct.unpack("<768h", payload) if payload else ()
+        snapshots.append(Snapshot(clock_reads, cycles, bytes.fromhex(screen), state,
+                                  len(payload), board_array_bytes, resident_basic_bytes))
     return snapshots
 
 

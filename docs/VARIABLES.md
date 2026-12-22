@@ -63,18 +63,11 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Type:** Floating point for `N`, integer for `N%`
 - **Purpose:** Global loop counters.
 
-### `C`
-- **Type:** Floating point
-- **Purpose:** Adjacent mine count for the current safe cell, or mine-list index during the loss display
-- **Range:** 0 to 8 for a safe cell, 0 to `MN%-1` during the loss display
-- **Set in:** Line 6010
-- **Used in:** Lines 7160-7170 for display
+### `C%`
+- Holds the safe cell's adjacent mine count from 0 to 8 for display at lines 7160–7170.
 
 ### `TX%`, `TY%`
-- **Type:** Integer
-- **Purpose:** Temporary X/Y coordinates in loops
-- **Range:** TX%: 0-31, TY%: 0-7
-- **Used in:** Boundary iteration, adjacency calculation
+- Hold temporary coordinates during chord checks, bounds pointers during setup, and the code and parameter addresses for placement and loss.
 
 ### `CX%`, `CY%`
 - **Type:** Integer
@@ -120,9 +113,7 @@ The board holds pending work in bit 6 of each tile. The four summary bytes in `N
 - **Used in:** Line 4030-4040
 
 ### `I%`
-- **Type:** Integer
-- **Purpose:** Zero-based rank among eligible mine positions. Also holds the destination address while loading or relocating a routine.
-- **Used in:** The selector call, the loader and the relocator
+- Holds the destination address while loading or relocating a routine.
 
 ### `I2%`
 - **Type:** Integer
@@ -131,35 +122,25 @@ The board holds pending work in bit 6 of each tile. The four summary bytes in `N
 
 ### `J%`
 - **Type:** Integer
-- **Purpose:** Count of excluded or used mine positions
-- **Range:** Starts at 4–9 depending on the first-click location and grows by one per mine
-- **Used in:** Lines 4016–4017 and 4065
+- **Purpose:** Number of eligible positions after first-click protection
+- **Range:** 247, 250 or 252 depending on the opening
+- **Used in:** Lines 4018 and 4060
 
 ### Packed board temporaries
 
-- `BP%` is the current board or list base address, `BA%` is the tile address, and `ST%` is the byte read from it.
+- `BP%` is the current board base address, `BA%` is the tile address, and `ST%` is the byte read from it.
 - `TI%` is the tile ID. `C%` holds the popped tile's count and `CC%` holds the chord target's count.
 - Line 15110 initializes the scalars needed by board operations and the quit prompt so creating them later cannot shift BASIC arrays while an address is cached.
 
 ## Arrays
-
-### `AC%(54)`
-- **Type:** Integer array with 110 bytes of payload
-- **Layout:** Element 0 points to `S%(0)` and element 1 points to `MI%(0)`. The 90-byte adjacency routine starts at element 2, followed by a 15-byte relocation table and one padding byte.
-- **Lifetime:** Loaded at difficulty selection and relocated on the first reveal. The routine increments only the count portion of each tile and preserves the state flags.
 
 ### `S%(127)`
 - **Type:** Integer array providing 256 contiguous bytes, one per tile.
 - **Address:** `VARPTR(S%(0)) + 32*y + x`.
 - **Masks:** 15 for the count, 16 for a mine, 32 for a flag, 64 for a queued reveal, and 128 for a revealed tile.
 - **Count:** Safe tiles store 0–8. The adjacency routine also counts a mine's contribution to its own tile, so a mine tile may have a count of 9.
-- **First click:** Bit 64 temporarily protects the clipped opening footprint during mine placement. Line 4220 clears this temporary protection and preserves flags before reveal starts.
+- **First click:** The placement routine skips the protected rows’ excluded columns when mapping ranks. Bit 64 is reserved for pending reveals.
 - **Display:** Covered, flagged, blank, and numbered characters are derived from the byte.
-
-### `MI%((MN%-1)\2)`
-- **Type:** Integer array providing `MN%` bytes for tile IDs, rounded up to an even payload size.
-- **Order:** The selector appends IDs in draw order. The count and loss routines read only the first `MN%` bytes.
-- **Coordinates:** `x = id AND 31` and `y = id \ 32`.
 
 ### `NB%(124)`
 
@@ -182,10 +163,10 @@ The board holds pending work in bit 6 of each tile. The four summary bytes in `N
   - `XY%(22)` through `XY%(37)` hold the 32-byte relocator. Element 37 holds its loop destination.
   - `XY%(38)` through `XY%(55)` hold the 35-byte decoder and one padding byte. Element 43 holds the output address and element 54 holds the loop destination.
 
-### `TS%(24)`
-- **Type:** Integer array with 50 bytes of payload.
-- **Layout:** Element 0 points to the packed board, element 1 holds the next write address in the mine list, and element 2 starts the 39-byte selector. The seven-byte relocation table follows.
-- **Use:** Line 4066 calls the selector once for each mine. The selector scans the board in row-major order and skips tiles with a mine or temporary protection bit.
+### `TS%(113)`
+- The 228-byte payload contains five parameter words, 184 bytes of code starting at element 5, 33 relocation bytes and one padding byte.
+- Placement uses element 0 for the board address, element 1 for the inclusive Floyd bound, and elements 2–4 for the first excluded tile ID, width and height. Line 4065 passes a rank from 0 through the bound in A. The routine advances the bound after placing each mine.
+- Loss uses A = 255. Element 1 holds the previous mine ID, initially 255 so the first scan starts at zero. Element 2 holds the display stride and element 3 receives the screen offset for BASIC. Call once per mine.
 
 ### `ME$(6)`
 - **Type:** String Array
@@ -320,6 +301,6 @@ The board holds pending work in bit 6 of each tile. The four summary bytes in `N
 ## Memory Optimization Notes
 
 1. **Integer Usage:** Nearly all variables use `%` (integer) suffix for faster arithmetic on 8085 CPU
-2. **Array Reuse:** Assembly code stored in same arrays as parameters (XY%, TS%, AC%)
+2. **Array Reuse:** Assembly code stored in same arrays as parameters (XY%, TS%, NB%)
 3. **Flood fill** uses one summary bit per eight tiles. ALTLCD remains available for the help overlay.
 4. **String Minimization:** Strings avoided in loops; CHR$ arithmetic preferred over string operations

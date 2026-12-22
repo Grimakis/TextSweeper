@@ -71,7 +71,7 @@ python3 -B tests/benchmark_setup.py "$work/model100-rom" "$rom" \
   "$baseline_dir/TSWEEP.DO" "$candidate_dir/TSWEEP.DO"
 ```
 
-The benchmark runs all four presets at six clock values plus custom boards with 10 and 217 mines. It checks the full board, ordered mine list, and display before reporting paired cycle changes. Setup runs from the reveal handler's entry until it reaches the first reveal line. Reveal runs from that line until the game polls the keyboard again. Board preparation covers difficulty selection through the initial board display.
+The benchmark runs all four presets at six clock values plus custom boards with 10 and 217 mines. By default it checks the full board, mine order when available, and display. For the Floyd comparison against `2832038`, append `--different-layouts`. This validates each board independently and replays each opening to time a mine hit through the replay prompt. Different openings can reveal different numbers of tiles, so compare setup separately. Setup runs from the reveal handler's entry until it reaches the first reveal line. Reveal runs from that line until the game polls the keyboard again. Board preparation covers difficulty selection through the initial board display.
 
 For the packed-board comparison, build commit `69fd19c` as the baseline and use the same newly compiled ROM runner for both builds. The memory report reads the board payload, the BASIC array records for the board and mine generation, and the resident span from the start of the program to the end of the arrays at the first post-reveal keyboard poll.
 
@@ -82,15 +82,15 @@ python3 -B tests/benchmark_adjacency.py "$work/model100-rom" "$rom" \
   "$baseline_dir/source.DO" src/TSWEEP.DO
 ```
 
-The [adjacency routine](../assembly_subroutines/COUNT_ADJACENCY.8085.ASM) uses the 8080 instruction subset. Assemble it at address zero with ASM80 1.11.14 in `I8080` mode. Its first 90 bytes match BASIC lines 55000–55001, and its following 15 bytes match the jump offset pairs and terminator at line 55002.
+For Floyd builds this direct-call timing includes the per-draw test driver, selection and counting. Use the setup benchmark for comparisons to older builds with standalone counting.
 
-Assemble the [mine placement routine](../assembly_subroutines/SHIFT_VALID_MINES.8085.ASM) the same way. Its first 39 bytes match BASIC lines 52000–52001, and its following seven bytes match the relocation table at line 52002.
+Assemble [PLACE_MINE](../assembly_subroutines/PLACE_MINE.8085.ASM) at address zero with ASM80 1.11.14 in `I8080` mode. The first 184 bytes match BASIC lines 52000–52001. The next 33 bytes match the relocation table at line 52002.
 
 ### Embed machine code in BASIC
 
 Encode each byte as two letters from `A` through `P`, using its high nibble first. Each letter is `chr(ord("A") + nibble)`, so byte `C9` in hex becomes `MJ`. Put each encoded chunk in a quoted `DATA` string. The [decoder](../assembly_subroutines/DECODE_NIBBLES.8085.ASM) is the 35-byte exception. Line 56500 stores its bytes as decimals so BASIC can load the decoder at startup.
 
-Line 56200 passes the string descriptor to the decoder and advances the destination by half the string length. The selector and adjacency code each carry a table immediately after their instructions. The 32-byte [relocator](../assembly_subroutines/RELOCATE.8085.ASM) at line 52500 reads that table on first click. Each pair gives the offset of a jump operand followed by the offset of its target, relative to the code entry. A zero operand offset ends the table. Keep the lengths at lines 4040 and 4600 and the allocated arrays in sync when editing either routine.
+Line 56200 passes the string descriptor to the decoder and advances the destination by half the string length. The placement and neighbor routines each carry a table immediately after their instructions. The 32-byte [relocator](../assembly_subroutines/RELOCATE.8085.ASM) at line 52500 reads that table on first click. Each pair gives the offset of a jump operand followed by the offset of its target, relative to the code entry. A zero operand offset ends the table. Keep the offsets at lines 4040 and 12000 for placement and 8030 for neighbors in sync with the code lengths and array sizes.
 
 ## Legacy Python build
 

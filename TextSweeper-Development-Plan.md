@@ -44,7 +44,7 @@ The line numbers below refer to the original BASIC source before packing.
 - [x] Cover corner, edge and interior starts, all four presets, and custom counts of 10 and 217. Check for the expected number of unique mines and exclude the clipped 3×3 neighborhood around the first click. Verify chords with too few flags, correct flags and an equal count of misplaced flags. Exercise loss, victory, replay and cancelled quit.
 - [x] Add isolated ROM tests for gameplay routines and all eight embedded 8085 routines. Use fixed board inputs, whole-board comparisons, and direct CPU calls for the assembly routines.
 - [x] Record setup cycles and reveal cycles separately. The benchmark verifies identical mine layouts and compares the entire board and display for each pair.
-- [x] Assemble the current [mine placement routine](assembly_subroutines/SHIFT_VALID_MINES.8085.ASM) and compare it with the embedded bytes and relocation table.
+- [x] Assemble the baseline [mine placement routine](assembly_subroutines/SHIFT_VALID_MINES.8085.ASM) and compare it with the embedded bytes and relocation table.
 - [ ] Automate assembly-to-DATA parity checks in CI.
 - [x] Strip comments before converting hex and reject invalid byte tokens. Test the commented example from the tools guide.
 - [x] Pin the release CLI and reusable workflow. Reproduce the published v2.7.5 artifacts byte-for-byte with CLI 0.9.7, then build the candidate with CLI 0.15.0. Use the pinned CLI for size comparisons. The shared workflow still refers to its build action through `v1`.
@@ -141,3 +141,24 @@ An additional 36 corner and edge openings matched the baseline board, mine order
 For a future 32×16 board, widen tile IDs, ranks and mine counts where required, parameterize the bounds and stride, and allocate a reveal stack sized for the expanded board. The 32×8 byte layout remains sufficient for each tile's state.
 
 Defer the C rewrite, one-pass chording and row-offset tables until a benchmark supports them. Avoid caching array addresses across BASIC allocations that can move the arrays.
+
+## Floyd placement on the 32×8 board
+
+The [8085 routine](assembly_subroutines/PLACE_MINE.8085.ASM) uses the packed mine bit as its membership test. With K eligible tiles and M mines, BASIC draws one rank in 0…j for each j from K−M through K−1. If that rank already has a mine, the routine uses j. All previous draws selected smaller ranks, so j is free. Assuming uniform bounded draws, this samples a uniform subset. The ROM seed is unchanged. Repeating a clock and opening reproduces the new layout.
+
+Each rank skips up to three protected row segments. Each mine increments its clipped footprint, including itself. Placement takes Θ(M) work and constant auxiliary storage on an initialized board. Loss scans forward through at most 256 tiles in total, returning one screen offset per mine to BASIC. The scan costs O(N) for N tiles. The display still uses BASIC `PRINT @`.
+
+### Model 100 ROM results against 2832038
+
+The [setup benchmark](tools/README.md#benchmark-first-click-setup) used `--different-layouts` with 26 paired center openings. The pairs share clock and difficulty. Each board passed independent mine count, protection and adjacency checks.
+
+| Phase | Median paired cycle change |
+| --- | ---: |
+| Title startup | +2.1% |
+| Board preparation | −0.4% |
+| First-click setup | −40.4% |
+| Mine hit through replay prompt | −14.8% |
+
+Loading the larger combined routine moves work to title startup. Setup drops the repeated board scans, temporary protection writes and separate count pass. The first loss prototype returned tile IDs and increased loss cycles by 13.3%. Returning screen offsets removed the BASIC coordinate arithmetic and brought loss below the checkpoint. Whole first clicks varied from −85.2% to +177.7% because the flood sizes changed. The reveal algorithm stayed the same.
+
+The CLI tokenized output shrank from 6,265 to 6,085 bytes before the two-byte RAM end link. Resident BASIC program, variables and arrays now total 7,218 bytes at all tested mine counts, down from 7,376 on Easy and 7,564 at 217 mines. The board occupies 264 bytes including its array header. The string heap and reserved ALTLCD buffer are outside the resident measurement. Tile IDs and ranks still need widening for larger boards.

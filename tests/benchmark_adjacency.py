@@ -21,6 +21,9 @@ def main():
 
     baseline = AlgorithmHarness(args.runner, args.rom, args.baseline)
     candidate = AlgorithmHarness(args.runner, args.rom, args.candidate)
+    if baseline.floyd or candidate.floyd:
+        print("Floyd timings include placement and the per-draw test driver. "
+              "Legacy timings cover only adjacency.")
     eligible = sorted(
         {(x, y) for y in range(HEIGHT) for x in range(WIDTH)} - neighbors(*START)
     )

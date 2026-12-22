@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from check_model100 import parse_snapshots
+from check_model100 import START, neighbors, parse_snapshots
 
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "TSWEEP.DO"
 CHECK_LINE = 60000
@@ -116,7 +116,56 @@ class AlgorithmHarness:
     def packed_board(self):
         return self.lines.get(16070, "").startswith("DIM S%(127)")
 
+    @property
+    def floyd(self):
+        return "TS%(5)" in self.lines.get(52010, "")
+
+    def placement_code(self, entry):
+        code = self.machine_code(52000) + self.machine_code(52001)
+        offsets = self.machine_code(52002)
+        if not offsets or offsets[-1] != 0:
+            raise AssertionError("Missing placement relocation terminator")
+        for operand, target in zip(offsets[:-1:2], offsets[1:-1:2], strict=True):
+            if struct.unpack_from("<H", code, operand)[0] != target:
+                raise AssertionError(f"Wrong placement jump at {operand}")
+            struct.pack_into("<H", code, operand, entry + target)
+        return code
+
+    def floyd_draws(self, start, draws):
+        entry, plane, params = 0xa8f0, 0xb1e1, 0xb400
+        protected = neighbors(*start)
+        first = min(32 * y + x for x, y in protected)
+        width = len({x for x, y in protected})
+        limit = 256 - len(protected)
+        header = struct.pack("<5H", plane, limit - len(draws), first, width, len(protected) // width)
+        # LXI H,params / MVI A,rank / CALL entry for each draw, then RET.
+        driver = b"".join(struct.pack("<BHBBBH", 0x21, params, 0x3e, rank, 0xcd, entry)
+                          for rank in draws) + b"\xc9"
+        ram, cycles = self.assembly(driver, memory=(
+            (entry, self.placement_code(entry)), (params, header),
+            (plane - 1, b"\x5a" + bytes([32]) * 256 + b"\xa5"),
+        ))
+        if ram[plane - 1] != 0x5a or ram[plane + 256] != 0xa5:
+            raise AssertionError("Placement wrote outside the board")
+        if struct.unpack_from("<H", ram, params + 2)[0] != limit:
+            raise AssertionError("Wrong final Floyd bound")
+        return ram[plane:plane + 256], cycles
+
     def adjacency(self, mines):
+        if self.floyd:
+            # Ascending distinct ranks are valid Floyd draws for any fixed subset.
+            start = next((tile for tile in [START] + [(i % 32, i // 32) for i in range(256)]
+                          if not neighbors(*tile).intersection(mines)), None)
+            if start is None:
+                raise ValueError("Mine layout leaves no legal opening")
+            protected = neighbors(*start)
+            eligible = [(i % 32, i // 32) for i in range(256) if (i % 32, i // 32) not in protected]
+            board, cycles = self.floyd_draws(start, sorted(eligible.index(tile) for tile in mines))
+            for i, state in enumerate(board):
+                if state & 0xf0 != 32 + 16 * ((i % 32, i // 32) in mines):
+                    raise AssertionError("Wrong mine or flag bit")
+            return tuple(tile & 15 for tile in board), cycles
+
         entry = 0xa0df  # Jump destinations span two pages.
         plane, parameters, mine_list = 0xb1e1, 0xb400, 0xb500
         code = self.machine_code(55000) + self.machine_code(55001)

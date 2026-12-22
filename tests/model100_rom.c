@@ -317,12 +317,13 @@ int main(int argc, char **argv) {
     if (setup_line) {
         if (!setup_start || !reveal_start) fail("Benchmark did not reach both BASIC lines");
         unsigned mines = integer_array('M', 'I');
-        if (!mines) fail("Benchmark could not find the mine list");
-        unsigned size = read_word(mines + 3);
+        unsigned size = mines ? read_word(mines + 3) : 0;
         fprintf(stderr, "%llu %llu %llu\n", (unsigned long long)startup_cycles,
             (unsigned long long)(reveal_start - setup_start),
             (unsigned long long)(cycle_delta - reveal_start));
-        if (gBaseMemory[mines + 5] == 1) {
+        if (!mines) {
+            /* List-free placement has no order to export. */
+        } else if (gBaseMemory[mines + 5] == 1) {
             /* Normalize the packed list to X words followed by Y words for the benchmark. */
             unsigned board = integer_array('S', 0);
             unsigned count = 0;

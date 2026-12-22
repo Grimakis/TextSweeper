@@ -47,6 +47,11 @@ def board_shape():
     return "127" if HARNESS.packed_board else "31,7,2"
 
 
+def board_dim(count):
+    suffix = "" if HARNESS.floyd else f",MI%({mine_shape(count)})"
+    return f"DIM S%({board_shape()}){suffix}"
+
+
 def mine_shape(count):
     return str((count - 1) // 2) if HARNESS.packed_board else f"{count - 1},1"
 
@@ -71,7 +76,7 @@ def board_setup(mines, *, start, flags=(), revealed=()):
     x, y = start
     setup = [
         "GOSUB 50000:AL%=-832:YO%=40",
-        f"DIM S%({board_shape()}),MI%({mine_shape(len(mines))}),ME$(1)",
+        board_dim(len(mines)) + ",ME$(1)",
         f'MN%={len(mines)}:MC%={CELLS-len(mines)-len(revealed)}:ME$(1)="   LOSE!"',
         cursor_setup(x, y),
         # First-click setup creates these before reveal caches XY% addresses.
@@ -79,8 +84,9 @@ def board_setup(mines, *, start, flags=(), revealed=()):
     ]
     if HARNESS.packed_board:
         setup.insert(1, "GOSUB 15110")
-        for index, (x, y) in enumerate(sorted(mines)):
-            setup.append(mine_setup(index, x, y))
+        if not HARNESS.floyd:
+            for index, (x, y) in enumerate(sorted(mines)):
+                setup.append(mine_setup(index, x, y))
         mine_set, flag_set, revealed_set = map(set, (mines, flags, revealed))
         for (x, y), count in zip(TILES, counts, strict=True):
             tile = (x, y)
@@ -127,7 +133,13 @@ class BasicAlgorithmTests(unittest.TestCase):
                 setup = fixture.get("packed_setup", fixture.get("setup", [])) if HARNESS.packed_board else fixture.get("setup", [])
                 if HARNESS.packed_board and fixture.get("packed_setup"):
                     sections = [*sections, (15110, 15120)]
-                if "adjacency" in fixture:
+                if "adjacency" in fixture and HARNESS.floyd:
+                    # A one-element draw range forces rank 0, with the last corner protected.
+                    fixture = dict(fixture, entry=4040, return_after=4065)
+                    sections = [(4040, 4065), (15110, 15120), (55100, 55100), *loader_sections()]
+                    setup = ["GOSUB 50000:GOSUB 15110:DIM S%(127):J%=1:MN%=1",
+                             "TS%(2)=222:TS%(3)=2:TS%(4)=2"]
+                elif "adjacency" in fixture:
                     loader, initialize = adjacency_loader()
                     sections = [*sections, *loader]
                     setup = [*setup, *initialize]
@@ -154,6 +166,11 @@ class BasicAlgorithmTests(unittest.TestCase):
         mines = {(31, 0), (0, 7), (1, 7)} | {
             (x, y) for y in range(2, 5) for x in range(15, 18)
         }
+        if HARNESS.floyd:
+            counts, _ = HARNESS.adjacency(mines)
+            self.assertEqual(counts, count_neighbors(mines))
+            self.assertEqual(counts[3 * WIDTH + 16], 9)
+            return
         loader, initialize = adjacency_loader()
         setup = [f"DIM S%({board_shape()}),MI%({mine_shape(len(mines))}):MN%={len(mines)}", *initialize]
         setup += [
@@ -168,7 +185,7 @@ class BasicAlgorithmTests(unittest.TestCase):
         self.assertEqual(snapshot.board[:2 * CELLS], (0,) * (2 * CELLS))
 
     def test_mine_generation_excludes_start_and_is_repeatable(self):
-        end = 4220 if HARNESS.packed_board else 4200
+        end = 4200 if HARNESS.floyd else 4220 if HARNESS.packed_board else 4200
         sections = [(4010, end), *loader_sections()]
         if HARNESS.packed_board:
             sections.append((15110, 15120))
@@ -178,14 +195,15 @@ class BasicAlgorithmTests(unittest.TestCase):
             with self.subTest(start=(x, y), mines=mines, clock=clock):
                 setup = [
                     "GOSUB 50000",
-                    f"DIM S%({board_shape()}),MI%({mine_shape(mines)}):{cursor_setup(x, y)}:MN%={mines}",
+                    f"{board_dim(mines)}:{cursor_setup(x, y)}:MN%={mines}",
                 ]
                 if HARNESS.packed_board:
                     setup.insert(1, "GOSUB 15110")
+                bound = CELLS - len(neighbors(x, y)) if HARNESS.floyd else mines + len(neighbors(x, y))
                 first, repeated = (
                     HARNESS.basic(
                         sections, 4010, setup=setup, clock=clock,
-                        checks=(f"J%={mines + len(neighbors(x, y))}", "M=1"),
+                        checks=(f"J%={bound}", "M=1"),
                         return_after=end,
                     )
                     for _ in range(2)
@@ -194,7 +212,8 @@ class BasicAlgorithmTests(unittest.TestCase):
                 self.assertEqual(first.board, repeated.board)
                 self.assertEqual(len(first.mines), mines)
                 self.assertFalse(first.mines & neighbors(x, y))
-                self.assertEqual(first.board[CELLS:], (0,) * (2 * CELLS))
+                counts = count_neighbors(first.mines) if HARNESS.floyd else (0,) * CELLS
+                self.assertEqual(first.board[CELLS:], (0,) * CELLS + counts)
 
     def run_reveal(self, mines, start, *, flags=(), revealed=(), checks=()):
         if uses_bitmap():
@@ -202,7 +221,7 @@ class BasicAlgorithmTests(unittest.TestCase):
                            for check in checks)
         return HARNESS.basic(
             [*([(55100, 55100)] if 52400 in HARNESS.lines else []),
-             (3200, 3200), (5000, 8160), (12000, 12000), (17000, 17050), *loader_sections(),
+             (3200, 3200), (5000, 8160), (12000, 12020 if HARNESS.floyd else 12000), (17000, 17050), *loader_sections(),
              *([(15110, 15120)] if HARNESS.packed_board else [])],
             5000,
             setup=board_setup(mines, start=start, flags=flags, revealed=revealed),
@@ -503,9 +522,11 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                                  b"\x5a" + expected + table + b"\xa5")
 
     def test_count_adjacency_for_each_tile_and_a_dense_mine_list(self):
-        if 55000 not in HARNESS.lines:
+        if not HARNESS.floyd and 55000 not in HARNESS.lines:
             self.skipTest("This source revision counts adjacency in BASIC")
         dense_board = TILES[:109] + TILES[-108:]
+        if HARNESS.floyd:
+            dense_board = tuple(tile for tile in TILES if tile not in neighbors(16, 3))[:217]
         layouts = [(), dense_board] + [(tile,) for tile in TILES]
         for mines in layouts:
             with self.subTest(count=len(mines), first=next(iter(mines), None)):
@@ -573,8 +594,40 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                     self.assertEqual(ram[RESULT + 2], 0xa5)
                     self.assertEqual(ram[BUFFER - 1 : BUFFER + 513], b"\x5a" + pool + b"\xa5")
 
+    def test_floyd_collisions_and_protected_rows(self):
+        if not HARNESS.floyd:
+            self.skipTest("Requires Floyd placement")
+        for start in TILES:
+            eligible = [tile for tile in TILES if tile not in neighbors(*start)]
+            # Repeat rank zero to force fallback, then sample across all rows.
+            draws = [0, 0] + [(i * 73) % (j + 1)
+                              for i, j in enumerate(range(len(eligible) - 215, len(eligible)))]
+            mines = set()
+            for j, rank in enumerate(draws, len(eligible) - len(draws)):
+                mines.add(eligible[j] if eligible[rank] in mines else eligible[rank])
+            board, _ = HARNESS.floyd_draws(start, draws)
+            expected = bytes(32 + 16 * (tile in mines) + count
+                             for tile, count in zip(TILES, count_neighbors(mines), strict=True))
+            self.assertEqual(board, expected, start)
+
+    def test_loss_iterator_screen_offsets(self):
+        if not HARNESS.floyd:
+            self.skipTest("Requires list-free loss")
+        entry = 0xa0f0
+        code = HARNESS.placement_code(entry)
+        for stride in (40, 80):
+            for previous, tile in ((255, 0), (0, 31), (31, 32), (32, 255)):
+                state = bytes(32 + 16 * (i == tile) for i in range(256))
+                ram, _ = HARNESS.assembly(code, entry=entry, accumulator=255, hl=RESULT, memory=(
+                    (RESULT, struct.pack("<4H", BUFFER, previous, stride, 65535)),
+                    (BUFFER, state),
+                ))
+                expected = (BUFFER, tile, stride, tile % 32 + tile // 32 * stride)
+                self.assertEqual(struct.unpack_from("<4H", ram, RESULT), expected)
+                self.assertEqual(ram[BUFFER:BUFFER + 256], state)
+
     def test_packed_selector_preserves_flags_and_records_tile_ids(self):
-        if not HARNESS.packed_board:
+        if not HARNESS.packed_board or HARNESS.floyd:
             self.skipTest("Requires the packed board")
         entry, plane, cursor = 0xa0f0, 0xb8f0, 0xbcff
         code = HARNESS.machine_code(52000) + HARNESS.machine_code(52001)

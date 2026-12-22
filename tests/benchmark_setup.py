@@ -41,7 +41,8 @@ def measure_loss(runner, rom, listing, seconds, selection, opened):
     before, lost = parse_snapshots(result.stdout)
     if before.board != opened.board or b"LOSE!" not in lost.screen:
         raise RuntimeError(f"Replay or loss failed for {listing} at {seconds}")
-    if any(lost.char(*tile) != ord("*") for tile in opened.mines):
+    offset = 8 if opened.screen.startswith(b"    TEXT") else 0
+    if any(lost.screen[40 * y + offset + x] != ord("*") for x, y in opened.mines):
         raise RuntimeError(f"Missing mine on loss for {listing} at {seconds}")
     return lost.cycles - before.cycles
 
@@ -52,7 +53,10 @@ def main():
     parser.add_argument("rom", type=Path)
     parser.add_argument("baseline", type=Path, help="baseline packed .DO with matching .BA")
     parser.add_argument("candidate", type=Path, help="candidate packed .DO with matching .BA")
-    parser.add_argument("--different-layouts", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--move-pane", action="store_true",
+                      help="Compare a right-pane baseline to a left-pane candidate")
+    mode.add_argument("--different-layouts", action="store_true",
                         help="Validate each layout independently and time loss on each board")
     args = parser.parse_args()
     losses = []
@@ -70,6 +74,10 @@ def main():
             args.runner.resolve(), args.rom, args.candidate, seconds, selection
         )
         loss_text = ""
+        expected_screen = old.screen
+        if args.move_pane:
+            expected_screen = b"".join(old.screen[i+32:i+40] + old.screen[i:i+32]
+                                       for i in range(0, 320, 40))
         if args.different_layouts:
             count = {"1": 30, "2": 46, "3": 52, "4": 36}.get(name, int(name))
             for snapshot in (old, new):
@@ -78,7 +86,7 @@ def main():
                          for listing, snapshot in ((args.baseline, old), (args.candidate, new)))
             losses.append(pair)
             loss_text = f"  {pair[0]:>10,}  {pair[1]:>10,}"
-        elif old.board != new.board or old.screen != new.screen or old_mines != new_mines:
+        elif old.board != new.board or expected_screen != new.screen or old_mines != new_mines:
             raise RuntimeError(f"Board, mine order or display differs for case {name}, clock {seconds}")
         samples.append((old_cycles, new_cycles))
         memory.append((len(old.mines), old, new))

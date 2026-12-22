@@ -27,12 +27,14 @@ TextSweeper brings the classic Minesweeper game to the TRS-80 Model 100 and comp
 
 ## Controls
 
+In the development build, the left eight columns hold game status and prompts. The 32×8 board starts in column 9. Press H to display controls over this area and H again to restore your game.
+
 | Key | Action |
 | --- | ------ |
 | **WASD** / **Arrow Keys** | Move the cursor around the minefield |
 | **F** | Set or unset flag on a tile |
 | **Spacebar** / **Enter** | Reveal a tile, or chord reveal adjacent tiles |
-| **H** | Bring up help screen (Model 100/102 only) or return to game |
+| **H** | Toggle Help on all displays |
 | **F8** | Exit to MENU |
 
 ## Difficulty Options
@@ -60,8 +62,7 @@ Performance-critical routines written in 8085 assembly:
 - **`CALC_BOUND.8085.ASM`** - Calculate adjacent tile boundaries
 - **`PLACE_MINE.8085.ASM`** - Sample mines, update counts and locate mines for the loss display
 - **`QUEUE_NEIGHBORS.8085.ASM`** - Track pending reveals with a four-byte group bitmap
-- **`LCD_TO_ALTLCD.8085.ASM`** - Copy screen to buffer
-- **`ALTLCD_PRINT.8085.ASM`** - Print buffer to screen
+- **`BOARD_ROW.8085.ASM`** - Format a row of packed tiles for BASIC to print
 
 ### Documentation
 - **[Algorithm audit](docs/ALGORITHMS.md)** — Baseline algorithms, runtime bounds, and optimization proposals
@@ -96,7 +97,7 @@ Performance-critical routines written in 8085 assembly:
 Assembly subroutines are stored as DATA statements in the BASIC code and loaded into memory at runtime. Use `tools/hex_to_data.py` to convert assembled machine code to decimal for embedding in BASIC.
 
 ### Memory Layout
-- **Screen buffer**: ALTLCD at -832 (M100/102) or -2128 (M200)
+- **Help overlay**: Rebuilds the upper-left 40×8 area from game state using a 32-character row buffer
 - **Assembly routines**: Loaded dynamically into BASIC arrays
 - **Game state**: `S%(127)` stores one byte per tile, with flags and the adjacent mine count
 

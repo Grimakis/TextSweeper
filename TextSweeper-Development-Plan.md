@@ -162,3 +162,11 @@ The [setup benchmark](tools/README.md#benchmark-first-click-setup) used `--diffe
 Loading the larger combined routine moves work to title startup. Setup drops the repeated board scans, temporary protection writes and separate count pass. The first loss prototype returned tile IDs and increased loss cycles by 13.3%. Returning screen offsets removed the BASIC coordinate arithmetic and brought loss below the checkpoint. Whole first clicks varied from −85.2% to +177.7% because the flood sizes changed. The reveal algorithm stayed the same.
 
 The CLI tokenized output shrank from 6,265 to 6,085 bytes before the two-byte RAM end link. Resident BASIC program, variables and arrays now total 7,218 bytes at all tested mine counts, down from 7,376 on Easy and 7,564 at 217 mines. The board occupies 264 bytes including its array header. The string heap and reserved ALTLCD buffer are outside the resident measurement. Tile IDs and ranks still need widening for larger boards.
+
+## Left pane and shared Help overlay
+
+The status pane occupies columns 0–7. Help replaces the upper-left 40×8 area on every display. Closing it rebuilds the pane and prints eight rows from the packed board, using one 32-character string. The same [row formatter](assembly_subroutines/BOARD_ROW.8085.ASM) can repair just the last LCD row. Cancelling F8 restores the cursor or the active Help overlay.
+
+Against `0e23aba`, all 26 paired Model 100 ROM openings matched the board and the complete display after rotating each baseline row by eight columns. The median whole first click used 0.4% fewer cycles. Board preparation took 1.5% more. Resident BASIC fell from 7,218 to 7,111 bytes and the tokenized program from 6,085 to 5,910 bytes before the RAM end link.
+
+Across the six Easy clocks, opening Help took 29.9% fewer cycles. Closing Help took 5.4% more because the game reconstructs each tile from state. Repairing the last row took 76.1% fewer cycles. Flag and unflag costs stayed within 0.2% of the checkpoint. The 40- and 80-column coordinate tests use a Model 100 ROM projection. Native Tandy 200 and DVI displays still need testing.

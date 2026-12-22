@@ -13,7 +13,7 @@ enum {
     BASIC_MENU = 0x585a, BASIC_ENTRY = 0x6c49, BASIC_ERROR = 0x04c5,
     BASIC_LINE_DISPATCH = 0x083a, BASIC_LINE_NUMBER = 0xf67a,
     WAIT_KEY = 0x12cb, INKEY = 0x4bea, INKEY_RETURN = 0x4bf5,
-    LCD = 0xfe00, LCD_LENGTH = 320, HELP_LABEL = LCD + 7 * 40 + 35,
+    LCD = 0xfe00, LCD_LENGTH = 320,
     KEY_COUNT = 0xffaa, KEY_BUFFER = 0xffab, SPECIAL_KEY = 0xffeb,
     DO_START = 0xfbae, CO_START = 0xfbb0, VARIABLES = 0xfbb2,
     ARRAYS = 0xfbb4, ARRAY_END = 0xfbb6,
@@ -300,7 +300,7 @@ int main(int argc, char **argv) {
     for (int group = input + 3; group < argc; group++) {
         for (const char *key = argv[group]; *key; key++) {
             if (*key == '%') {
-                gBaseMemory[HELP_LABEL] = 0;  /* Trigger the normal bottom-row repair. */
+                memset(gBaseMemory + LCD + 7 * 40, 0, 40);  /* Simulate a lost bottom row. */
                 step();
                 run_to(0);
             } else if (*key == '!') {

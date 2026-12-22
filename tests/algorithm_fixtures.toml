@@ -58,6 +58,7 @@ name = "sidebar replaces a longer remaining count"
 sections = [[17300, 17300]]
 entry = 17300
 setup = ['YO%=40:H$="  [H]elp":MC%=100:GOSUB 17300:MC%=9']
+left_screen = [{ row = 5, column = 0, text = "     9  " }]
 screen = [{ row = 5, column = 32, text = "     9  " }]
 
 [[basic]]
@@ -69,6 +70,7 @@ setup = [
     "S%(0,7,1)=1:S%(1,7,0)=2:S%(1,7,1)=32",
     "S%(2,7,0)=2:S%(2,7,1)=56:S%(2,7,2)=8",
 ]
+left_screen = [{ row = 7, column = 8, bytes = [255, 32, 56, 239] }]
 screen = [{ row = 7, column = 0, bytes = [255, 32, 56, 239] }]
 packed_setup = [
     "GOSUB 15110:DIM S%(127):YO%=40",

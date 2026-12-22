@@ -32,14 +32,7 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Purpose:** Y Offset - number of columns per row (screen width)
 - **Values:** `40` (40-column mode) or `80` (80-column mode)
 - **Set in:** Lines 100, 115
-- **Used in:** PRINT @ position calculations: `Y*YO%+X`
-
-### `PO%`
-- **Type:** Integer
-- **Purpose:** Pane Offset - offset for right pane display
-- **Values:** `320` (40-col), `640` (40-col alt), `1280` (80-col)
-- **Set in:** Lines 110, 115
-- **Used in:** Help screen positioning (line 30000 series)
+- **Used in:** PRINT @ position calculations. Board tiles use `Y%*YO%+X%+8`. The left pane uses columns 0–7.
 
 ## Cursor Position
 
@@ -217,23 +210,13 @@ The board holds pending work in bit 6 of each tile. The four summary bytes in `N
   - Position 18-19: H,h (help)
 - **Used in:** Line 3020 (INSTR for input routing)
 
-### `H$`
-- **Type:** String
-- **Purpose:** Help text displayed in right pane
-- **Values:** "  [H]elp" (Model 100/102) or "        " (Model 200/DVI)
-- **Set in:** Lines 100, 120
-- **Used in:** Line 17300
+### `HP%`
+- Set to 1 while Help covers the upper-left 40×8 cells. Cancelling F8 redraws the overlay when this flag is set.
 
-### `LS$`
-- **Type:** String
-- **Purpose:** Line String - buffer for redrawing bottom row
-- **Used in:** Lines 18000-18040
-- **Built:** Concatenates 32 characters for row 7
-
-### `T%`
-- **Type:** Integer
-- **Purpose:** Temporary character code for display
-- **Used in:** Lines 18010–18040. Revealed tiles use the count in the packed board byte.
+### `LS$` and `RR%(32)`
+- Lines 18000–18040 use one 32-character string for all rows. `TY%` sets the first row to restore, either 0 for Help or 7 for bottom-row repair.
+- `RR%(0)` points to the packed row. `RR%(1)` points to the string descriptor. The [row formatter](../assembly_subroutines/BOARD_ROW.8085.ASM) starts at element 2 and occupies 50 bytes followed by 11 relocation bytes and one padding byte.
+- BASIC prints the formatted string at column 8. The formatter reads only the requested row and never writes screen memory.
 
 ### `A$`
 - **Type:** String
@@ -255,15 +238,15 @@ The board holds pending work in bit 6 of each tile. The four summary bytes in `N
 - **Values:**
   - `0` = Model 100/102 (limited display)
   - `1` = Model 200 or DVI (enhanced display)
-- **Set in:** Lines 100, 120
-- **Used in:** Feature detection (help screen availability, etc.)
+- **Set in:** Line 100
+- **Used in:** Lines 3010 and 21010 restrict LCD corruption checks to the 40×8 internal display. All devices use the same Help drawing and restoration routines.
 
 ## Assembly Code Management
 
 ### `A%`
 - **Type:** Integer
 - **Purpose:** One bootstrap byte while loading the decoder, or the offset to a routine's relocation table
-- **Used in:** Lines 4040, 4600, 55100 and 56510
+- **Used in:** Lines 4040, 8030, 12000, 18000, 55100 and 56510
 - **Range:** 0-255 (single byte values)
 
 ## Special Values & Constants
@@ -277,16 +260,13 @@ The board holds pending work in bit 6 of each tile. The four summary bytes in `N
 
 ### Screen Memory Addresses
 - `FE00H` (65024) = LCD screen memory start
-- `63211` = LCD_TO_ALTLCD assembly routine
-- `63231` = ALTLCD_PRINT assembly routine
 
 ### Hardware Detection Memory Locations
 - `PEEK(1)` = Model detection (51=M100, 167=M102, 171=M200)
 - `PEEK(63035)` = M100/102 display mode
-- `PEEK(61190)` = M200 display mode
 - `PEEK(63036)` = M100/102 column width
 - `PEEK(61191)` = M200 column width
-- `PEEK(65339)` = Keyboard buffer check
+- `PEEK(65307)` = H in the bottom-left Help label
 - `PEEK(65343)` = Help screen state
 
 ## Variable Naming Conventions
@@ -302,5 +282,5 @@ The board holds pending work in bit 6 of each tile. The four summary bytes in `N
 
 1. **Integer Usage:** Nearly all variables use `%` (integer) suffix for faster arithmetic on 8085 CPU
 2. **Array Reuse:** Assembly code stored in same arrays as parameters (XY%, TS%, NB%)
-3. **Flood fill** uses one summary bit per eight tiles. ALTLCD remains available for the help overlay.
+3. **Flood fill** uses one summary bit per eight tiles. Help and flood fill both leave ALTLCD unused.
 4. **String Minimization:** Strings avoided in loops; CHR$ arithmetic preferred over string operations

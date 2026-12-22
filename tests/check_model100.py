@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 WIDTH, HEIGHT = 32, 8
+PANE = 8
 CELLS = WIDTH * HEIGHT
 START = (16, 3)
 FLAG, HIDDEN = 255, 239
@@ -45,14 +46,14 @@ class Snapshot:
     resident_basic_bytes: int
 
     def char(self, x, y):
-        return self.screen[y * 40 + x]
+        return self.screen[y * 40 + PANE + x]
 
     def field(self, x, y, field):
         return self.board[field * CELLS + y * WIDTH + x]
 
     @property
     def remaining(self):
-        return int(self.screen[5 * 40 + WIDTH : 6 * 40])
+        return int(self.screen[5 * 40 : 5 * 40 + PANE])
 
     @property
     def mines(self):
@@ -65,7 +66,7 @@ class Snapshot:
 
     @property
     def bottom_row(self):
-        return self.screen[7 * 40 : 7 * 40 + WIDTH]
+        return self.screen[7 * 40 + PANE : 8 * 40]
 
 
 def parse_snapshots(output):
@@ -98,7 +99,7 @@ def flag_fixtures(run):
         assert revealed.remaining == 226 - sum(state == 2 for state in revealed.board[:CELLS])
         assert unflagged.remaining == revealed.remaining - 1
         assert repeated.remaining == unflagged.remaining
-        assert revealed.screen[3 * 40 + WIDTH : 4 * 40] == b" SQUARES"
+        assert revealed.screen[3 * 40 : 3 * 40 + PANE] == b" SQUARES"
 
 
 def setup_message_fixture(run):
@@ -111,11 +112,22 @@ def setup_message_fixture(run):
 
 def display_fixtures(run):
     bottom_right = (31, 7)
-    original, redrawn, after_help = run(0, " 1 " + move(START, bottom_right) + "f", "%", "hh")
+    ready, help_screen, restored, original, redrawn, after_help, unflagged = run(
+        0, " 1", "H", "h", " " + move(START, bottom_right) + "f", "%", "hh", "f"
+    )
+    assert ready.screen[:8] == b"    TEXT" and ready.screen[-40:-32] == b"  [H]elp"
+    assert all(ready.char(x, y) == HIDDEN for x in range(WIDTH) for y in range(HEIGHT))
+    assert help_screen.screen[:40] == b"               Controls                 "
+    assert b"Help Menu / Return:" in help_screen.screen and help_screen.screen[-1] == 238
+    assert restored.screen == ready.screen and restored.board == ready.board
+    assert restored.clock_reads == 0
+    assert original.char(*bottom_right) == FLAG and unflagged.char(*bottom_right) == HIDDEN
+    assert original.screen[:8] == b"    TEXT", "last cell scrolled the screen"
+    assert original.board == redrawn.board == after_help.board
     row = original.bottom_row
     assert all(character in row for character in (32, HIDDEN, FLAG))
     assert any(49 <= character <= 56 for character in row)
-    assert redrawn.bottom_row == row, "bottom row changed on redraw"
+    assert redrawn.screen == original.screen, "bottom row changed on redraw"
     assert after_help.screen == redrawn.screen, "Help did not restore the screen"
 
 
@@ -123,6 +135,9 @@ def quit_fixture(run):
     opened, quit_prompt, cancelled = run(0, " 1 ", "!", "n")
     assert b"Quit?" in quit_prompt.screen
     assert cancelled.screen == opened.screen, "cancelling quit changed the screen"
+    ready, help_screen, cancelled, restored, flagged = run(0, " 1", "h", "!n", "H", "!nf")
+    assert help_screen.screen == cancelled.screen and ready.screen == restored.screen
+    assert flagged.char(*START) == FLAG, "flag misplaced after cancelling quit"
 
 
 def verify_board(snapshot, start, mine_count):

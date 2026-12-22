@@ -2,13 +2,15 @@
 """Unit tests for the TextSweeper BASIC algorithms and shipped 8085 routines."""
 
 import argparse
+import re
 import struct
+from tempfile import TemporaryDirectory
 import tomllib
 import unittest
 from pathlib import Path
 
 from algorithm_harness import SOURCE, AlgorithmHarness
-from check_model100 import CELLS, FLAG, HEIGHT, WIDTH, neighbors
+from check_model100 import CELLS, FLAG, HEIGHT, WIDTH, neighbors, parse_snapshots
 
 TILES = tuple((x, y) for y in range(HEIGHT) for x in range(WIDTH))
 CODE = 0xa000
@@ -21,6 +23,10 @@ LCD_BYTES = 320
 
 def count_neighbors(mines):
     return tuple(len(mines & neighbors(x, y)) for x, y in TILES)
+
+
+def left_pane():
+    return 52450 in HARNESS.lines
 
 
 def uses_bitmap():
@@ -133,6 +139,9 @@ class BasicAlgorithmTests(unittest.TestCase):
                 setup = fixture.get("packed_setup", fixture.get("setup", [])) if HARNESS.packed_board else fixture.get("setup", [])
                 if HARNESS.packed_board and fixture.get("packed_setup"):
                     sections = [*sections, (15110, 15120)]
+                if left_pane() and fixture["entry"] == 18000:
+                    sections = [*sections, *loader_sections(), (55100, 55100)]
+                    setup = ["GOSUB 50000:TY%=7", *setup]
                 if "adjacency" in fixture and HARNESS.floyd:
                     # A one-element draw range forces rank 0, with the last corner protected.
                     fixture = dict(fixture, entry=4040, return_after=4065)
@@ -156,11 +165,39 @@ class BasicAlgorithmTests(unittest.TestCase):
                     self.assertEqual(snapshot.board[2 * CELLS :], tuple(expected))
                 if "clock_reads" in fixture:
                     self.assertEqual(snapshot.clock_reads, fixture["clock_reads"])
-                for expected in fixture.get("screen", ()):
+                screen = "left_screen" if left_pane() and "left_screen" in fixture else "screen"
+                for expected in fixture.get(screen, ()):
                     offset = expected["row"] * 40 + expected["column"]
                     data = (expected["text"].encode("ascii") if "text" in expected
                             else bytes(expected["bytes"]))
                     self.assertEqual(snapshot.screen[offset : offset + len(data)], data)
+
+    def test_help_on_extended_displays(self):
+        if not left_pane():
+            self.skipTest("Requires the shared Help overlay")
+        # Project PRINT @ positions onto the Model 100 LCD, rejecting positions
+        # outside the upper-left 40x8. This exercises the BASIC layout only.
+        reference = None
+        for stride in (40, 80):
+            lines = dict(HARNESS.lines)
+            lines[100] = f"YO%={stride}:LD%=1:ZZ%=0"
+            del lines[115]
+            program = "".join(f"{number} {text}\n" for number, text in lines.items())
+            program = re.sub(r"PRINT\s*@\s*([^,]+),", r"ZZ%=\1:GOSUB 58000:PRINT@ZZ%,", program)
+            program += "58000 IF ZZ%<0 OR ZZ%>=8*YO% OR ZZ% MOD YO%>=40 THEN ERROR 5\n"
+            program += "58010 ZZ%=(ZZ%\\YO%)*40+(ZZ% MOD YO%):RETURN\n"
+            with TemporaryDirectory() as folder:
+                listing = Path(folder) / "display.DO"
+                listing.write_text(program)
+                result = HARNESS.run(HARNESS.rom, listing, "0", " 1 ", "H", "h")
+            opened, help_screen, restored = parse_snapshots(result.stdout.decode())
+            self.assertIn(b"Help Menu / Return:", help_screen.screen)
+            self.assertEqual(opened.screen, restored.screen)
+            self.assertEqual(opened.board, restored.board)
+            screens = (opened.screen, help_screen.screen)
+            if reference is not None:
+                self.assertEqual(screens, reference)
+            reference = screens
 
     def test_adjacency_at_edges_and_in_dense_block(self):
         mines = {(31, 0), (0, 7), (1, 7)} | {
@@ -277,7 +314,7 @@ class BasicAlgorithmTests(unittest.TestCase):
             mines, (3, 1), checks=('ME$(1)="   LOSE!"', "MC%=254", "QE%=2")
         )
         for tile in mines:
-            self.assertEqual(snapshot.char(*tile), ord("*"))
+            self.assertEqual(snapshot.screen[tile[1] * 40 + tile[0] + (8 if left_pane() else 0)], ord("*"))
 
     def test_revealing_the_last_safe_tile_dispatches_victory(self):
         mines = {(0, 0), (31, 7)}
@@ -315,7 +352,7 @@ class BasicAlgorithmTests(unittest.TestCase):
             mines, start, flags={(1, 0)}, revealed={start},
             checks=('ME$(1)="   LOSE!"', "QE%=2"),
         )
-        self.assertEqual(snapshot.char(0, 0), ord("*"))
+        self.assertEqual(snapshot.screen[8 if left_pane() else 0], ord("*"))
         self.assertEqual(snapshot.field(1, 0, 1), 1)
 
     def test_flag_toggle_ignores_revealed_cells(self):
@@ -717,6 +754,8 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                     )
 
     def test_lcd_copy_preserves_both_buffer_boundaries(self):
+        if left_pane():
+            self.skipTest("Legacy ALTLCD routine")
         screen = bytes(index % 256 for index in range(LCD_BYTES))
         ram, _ = HARNESS.assembly(
             HARNESS.machine_code(53000), entry=63211,
@@ -725,6 +764,8 @@ class AssemblyAlgorithmTests(unittest.TestCase):
         self.assertEqual(ram[ALTLCD - 1 : LCD + LCD_BYTES + 1], b"\x5a" + screen * 2 + b"\xa5")
 
     def test_alt_lcd_print_restores_all_rows_using_rom_output(self):
+        if left_pane():
+            self.skipTest("Legacy ALTLCD routine")
         screen = b"".join(bytes((ord("A") + row,)) * 39 + bytes((ord("0") + row,))
                           for row in range(8))
         ram, _ = HARNESS.assembly(
@@ -732,6 +773,26 @@ class AssemblyAlgorithmTests(unittest.TestCase):
         )
         self.assertEqual(ram[LCD : LCD + LCD_BYTES], screen)
         self.assertEqual(ram[ALTLCD : ALTLCD + LCD_BYTES], screen)
+
+
+    def test_board_row_formats_tiles_without_touching_board_or_guards(self):
+        if not left_pane():
+            self.skipTest("Requires board row formatter")
+        entry = 0xa0f0
+        data = HARNESS.machine_code(52450)
+        code, offsets = data[:50], data[50:]
+        self.assertEqual(offsets[-1], 0)
+        for operand, target in zip(offsets[:-1:2], offsets[1:-1:2], strict=True):
+            self.assertEqual(struct.unpack_from("<H", code, operand)[0], target)
+            struct.pack_into("<H", code, operand, entry + target)
+        states = bytes([0, 16, 32, 48, 128, *range(129, 137), 9, 57, 25] * 2)
+        expected = bytes([239, 239, 255, 255, 32, *range(49, 57), 239, 255, 239] * 2)
+        ram, _ = HARNESS.assembly(code, entry=entry, hl=RESULT, memory=(
+            (RESULT, struct.pack("<HHBH", BUFFER, RESULT + 4, len(states), 0xb5f0)),
+            (BUFFER, states), (0xb5ef, bytes([0xcc]) * 34),
+        ))
+        self.assertEqual(ram[BUFFER:BUFFER + 32], states)
+        self.assertEqual(ram[0xb5ef:0xb611], b"\xcc" + expected + b"\xcc")
 
 
 if __name__ == "__main__":

@@ -54,6 +54,8 @@ class AlgorithmHarness:
         for number, statements in (exits or {}).items():
             add(number, f"{statements}:GOTO {CHECK_LINE}")
 
+        if "BW%=" in self.lines.get(120, ""):
+            setup = (self.lines[95], self.lines[120], self.lines[125], *setup)
         for number, statement in enumerate(setup, 59000):
             add(number, statement)
         call_line = 59000 + len(setup)

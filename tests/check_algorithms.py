@@ -375,6 +375,20 @@ class BasicAlgorithmTests(unittest.TestCase):
                     checks=(f"S%(0,0,1)={expected}", f"S%(0,0,0)={state}", "QE%=1"),
                 )
 
+    def test_basic_geometry_is_independent_of_screen_stride(self):
+        if "BW%=" not in HARNESS.lines.get(120, ""):
+            self.skipTest("Requires BASIC geometry")
+        # Exercise drawing and indexing in isolation from the assembly routines.
+        setup = ("BW%=16:BH%=6:BO%=11:YO%=40", HARNESS.lines[125])
+        screen = HARNESS.basic(
+            [(16080, 16180), (17200, 17200)], 16080, setup=setup, return_after=16180,
+            checks=("X%=8", "Y%=2", "BC%=96", "XM%=15", "YM%=5"),
+        ).screen
+        self.assertEqual(screen[5*40+10:5*40+28], b" " + bytes([239])*16 + b" ")
+        self.assertEqual(screen[6*40+11], 32)
+        HARNESS.basic([(3600, 3620)], 3600, setup=(*setup, "DIM S%(127):X%=15:Y%=5"),
+                      exits={3000: "QE%=1"}, checks=("PEEK(VARPTR(S%(0))+95)=32",))
+
     def test_cursor_moves_and_clamps_at_board_edges(self):
         for line, initial, expected in (
             (3500, (30, 3), (31, 3)), (3500, (31, 3), (31, 3)),

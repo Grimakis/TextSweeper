@@ -170,3 +170,9 @@ The status pane occupies columns 0–7. Help replaces the upper-left 40×8 area 
 Against `0e23aba`, all 26 paired Model 100 ROM openings matched the board and the complete display after rotating each baseline row by eight columns. The median whole first click used 0.4% fewer cycles. Board preparation took 1.5% more. Resident BASIC fell from 7,218 to 7,111 bytes and the tokenized program from 6,085 to 5,910 bytes before the RAM end link.
 
 Across the six Easy clocks, opening Help took 29.9% fewer cycles. Closing Help took 5.4% more because the game reconstructs each tile from state. Repairing the last row took 76.1% fewer cycles. Flag and unflag costs stayed within 0.2% of the checkpoint. The 40- and 80-column coordinate tests use a Model 100 ROM projection. Native Tandy 200 and DVI displays still need testing.
+
+## BASIC board geometry
+
+Development build 3.0.0-dev.4 separates the packed row width from the screen stride and board origin. Board allocation and assembly still target 32×8 in this checkpoint. Creating frequently used reveal variables first reduced BASIC lookup costs.
+
+All 26 Model 100 openings matched `e63a7fa` in board state and display. Median cycle changes were +8.2% for title startup, −5.6% for board preparation, +4.5% for first-click setup, −8.9% for reveal and −5.4% for the whole click. Resident BASIC increased from 7,111 to 7,235 bytes. The CLI output grew from 5,910 to 6,004 bytes before the end link.

@@ -13,7 +13,7 @@ This document describes all variables used in TextSweeper, their types, purposes
 ### `MC%`
 - **Type:** Integer
 - **Purpose:** Mine Counter - tracks number of unrevealed non-mine cells remaining
-- **Initial Value:** `256 - MN%` (total cells minus mines)
+- **Initial Value:** `BC% - MN%` (total cells minus mines)
 - **Range:** 0 to 246
 - **Used in:** Lines 5070, 15100, 17300, 3200
 - **Notes:** Decrements on each reveal; when `MC%=0`, player wins
@@ -27,12 +27,14 @@ This document describes all variables used in TextSweeper, their types, purposes
 
 ## Field Dimensions & Display
 
+Lines 120–125 define the board geometry. `BW%` and `BH%` are the board width and height. `BO%` is the screen offset of tile zero. `BC%` is the tile count, and `XM%` and `YM%` are the maximum zero-based coordinates. Width is a power of two so `ID AND XM%` extracts the column. Row addresses in the board advance by `BW%` bytes. Help covers only the first 32 tiles of the first eight rows.
+
 ### `YO%`
 - **Type:** Integer
 - **Purpose:** Y Offset - number of columns per row (screen width)
 - **Values:** `40` (40-column mode) or `80` (80-column mode)
 - **Set in:** Lines 100, 115
-- **Used in:** PRINT @ position calculations. Board tiles use `Y%*YO%+X%+8`. The left pane uses columns 0–7.
+- **Used in:** PRINT @ position calculations. Board tiles use `Y%*YO%+X%+BO%`. The left pane uses columns 0–7.
 
 ## Cursor Position
 
@@ -123,7 +125,7 @@ The board holds pending work in bit 6 of each tile. The four summary bytes in `N
 
 - `BP%` is the current board base address, `BA%` is the tile address, and `ST%` is the byte read from it.
 - `TI%` is the tile ID. `C%` holds the popped tile's count and `CC%` holds the chord target's count.
-- Line 15110 initializes the scalars needed by board operations and the quit prompt so creating them later cannot shift BASIC arrays while an address is cached.
+- Lines 95 and 15110 initialize the scalars needed by board operations and the quit prompt so creating them later cannot shift BASIC arrays while an address is cached.
 
 ## Arrays
 

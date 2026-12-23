@@ -36,7 +36,8 @@ The line numbers below refer to the original BASIC source before packing.
 - [x] Flag a cell within the former setup-message area and outside the first flood. The flag stays visible and set in memory.
 - [x] Force a bottom-row redraw with digits, blanks, hidden cells and flags present. Compare the complete row before and after. Also open and close Help.
 - [x] Verify one clock read at midnight and 23:59:59. With a fixed time, difficulty and starting cell, repeated runs reproduce the board.
-- [ ] Smoke-test the sidebar on a Tandy 200 and in DVI modes. Verify the changes on physical hardware when available.
+- [x] Smoke-test the sidebar with the Tandy 200 ROM and DVI firmware in emulation.
+- [ ] Verify the changes on physical hardware when available.
 
 ## 2. Establish regression tests and a reproducible build
 
@@ -176,3 +177,66 @@ Across the six Easy clocks, opening Help took 29.9% fewer cycles. Closing Help t
 Development build 3.0.0-dev.4 separates the packed row width from the screen stride and board origin. Board allocation and assembly still target 32×8 in this checkpoint. Creating frequently used reveal variables first reduced BASIC lookup costs.
 
 All 26 Model 100 openings matched `e63a7fa` in board state and display. Median cycle changes were +8.2% for title startup, −5.6% for board preparation, +4.5% for first-click setup, −8.9% for reveal and −5.4% for the whole click. Resident BASIC increased from 7,111 to 7,235 bytes. The CLI output grew from 5,910 to 6,004 bytes before the end link.
+
+## Word-sized tile IDs and ranks
+
+The 8085 routines in 3.0.0-dev.5 accept 32- and 64-column boards. BASIC passes the rank in HL and uses A to select placement or loss. The iterator starts at −1, so tile 255 is a normal ID. Neighbor traversal computes a 16-bit offset and scans the configured number of bitmap bytes. The largest planned field needs 192 groups of eight tiles, so the group index still fits in one byte.
+
+Tests supply separate buffers for 32×16, 32×24, 64×8, 64×16 and 64×24. They exercise clipping, collisions, adjacency, bitmap updates, pending IDs and loss offsets. A ROM fixture passes ranks 255 and 1,531 through BASIC and forces a fallback to 256. The game still allocates 256 board bytes and four bitmap bytes. Before enabling other sizes, resize both buffers, move the neighbor code past the expanded bitmap and update the empty check at line 7300.
+
+Compared with `838bf5a`, all 26 opening boards and screens matched. Median cycle changes were +9.0% for title startup, +2.8% for board preparation, −1.6% for setup, +0.2% for reveal and −0.4% for the whole first click. The wider routines add code to load and relocate. Resident BASIC grew from 7,235 to 7,671 bytes and tokenized size from 6,004 to 6,326 bytes before the end link.
+
+## Dynamic board and bitmap allocation
+
+In 3.0.0-dev.6 the board uses one byte per tile and the bitmap uses one byte per 64 tiles. The neighbor code immediately follows the bitmap. The 10-byte parameter header, 284-byte routine with relocation table and BASIC array headers are excluded from this table.
+
+| Board | Board bytes | Bitmap bytes | Combined bytes | Neighbor code starts at |
+| --- | ---: | ---: | ---: | --- |
+| 32×8 | 256 | 4 | 260 | `NB%(7)` |
+| 32×16 or 64×8 | 512 | 8 | 520 | `NB%(9)` |
+| 32×24 | 768 | 12 | 780 | `NB%(11)` |
+| 64×16 | 1,024 | 16 | 1,040 | `NB%(13)` |
+| 64×24 | 1,536 | 24 | 1,560 | `NB%(17)` |
+
+Line 5000 checks relocation once per action. The assembly scan returns −1 after the last pending group, removing the fixed two-word BASIC test. The square counter occupies exactly eight columns even when it crosses 1,000.
+
+All 26 paired 32×8 openings matched the Step 4 build in board and display. Median cycle changes were +1.3% for startup, +2.2% for preparation, +0.4% for setup, −3.1% for reveal and −2.1% for the whole first click. Resident BASIC increased by 32 bytes to 7,703. The CLI output increased by 17 bytes to 6,343 before the RAM end link.
+
+Model 100 ROM tests configured all six sizes before loading the assembly and checked the entire board and bitmap after flood fill and Help. The larger displays were simulated. The normal game still starts at 32×8. Size selection must set geometry before the loader runs.
+
+## Hardware-aware size selection
+
+In 3.0.0-dev.7, the internal Model 100/102 LCD retains the original Space → difficulty flow. A Tandy 200 offers two sizes, a 40-column DVI offers three, and an 80-column DVI offers all six. Selecting a valid digit opens the difficulty screen. The loader uses the selected geometry to allocate the bitmap and patch bounds before the first game action. The 40×8 LCD still loads assembly before the title. Difficulty and custom mine counts remain unchanged.
+
+The ROM tests substitute display readings and exercise the actual menu, including unavailable keys, all six allocations and a 64×24 loss followed by a 32×8 replay. Native Tandy 200 and DVI testing remains outstanding. All 26 Model 100 board and screen comparisons matched development build 6. Median first-click cycles increased by 0.2%. Resident BASIC grew from 7,703 to 8,008 bytes and CLI output grew from 6,343 to 6,648 bytes before the RAM end link.
+
+## Difficulty scaling
+
+In 3.0.0-dev.8 the selected area divided by 256 multiplies each preset and the custom maximum. The custom minimum stays at 10. The menu and placement use the same calculation at line 32100. See the [mine counts by board size](README.md#difficulty-options).
+
+Model 100 ROM tests with projected display coordinates verified the menus, actual mine counts, first-click protection, adjacency and flood fill across all 24 preset combinations and both custom endpoints on all six sizes. With 10 mines on 64×24, the midnight center opening revealed all 1,526 safe cells and won immediately. The custom prompt rejected 9 and one above each maximum.
+
+The 26 paired 32×8 openings matched the Step 6 board and display. Computing and formatting the counts increased median board preparation cycles by 8.8%. Median first-click cycles increased by 0.6%. Resident BASIC increased from 8,008 to 8,158 bytes and the tokenized file grew from 6,648 to 6,788 bytes before the two-byte RAM end link.
+
+## Step 8 platform validation
+
+In 3.0.0-dev.9 the Tandy 200 reads rows and columns at EF08h and EF09h. The old addresses EF06h and EF07h held the cursor position. On an 80-column DVI that left the menu at two choices and the screen stride at 40. The projected tests had supplied dimensions at the same incorrect addresses.
+
+All 31 combinations passed in emulation. The Model 100 and 102 each have one LCD size and the Tandy 200 has two. Each model also has three sizes on the 40-column DVI and six on the 80-column DVI. The tests verify size selection, the sidebar, protected openings, counts, flood fill, flags, Help restoration, F8 cancellation, chording, loss, replay, victory with 10 mines and a maximum-density corner opening. The driver compares packed tiles against an independent traversal and checks the corresponding screen characters. Physical displays, keyboard feel and file transfer remain untested.
+
+[All 31 measurements](docs/platform-benchmark.csv) and [reproduction instructions](tools/README.md#run-the-platform-matrix) are available. The table shows the Model 100 with an 80-column DVI. Times are millions of emulated host CPU cycles for one run per case.
+
+| Size | Setup | Hard opening | Tiles opened | Max mines, corner opening | Help restore | Resident bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| 32×8 | 7.04 | 12.21 | 46 | 14.99 | 1.61 | 8,158 |
+| 32×16 | 7.88 | 10.57 | 18 | 28.19 | 1.61 | 8,418 |
+| 32×24 | 8.72 | 12.89 | 12 | 41.45 | 1.61 | 8,678 |
+| 64×8 | 7.60 | 11.56 | 24 | 28.18 | 1.61 | 8,418 |
+| 64×16 | 9.01 | 18.71 | 28 | 54.65 | 1.61 | 8,938 |
+| 64×24 | 10.42 | 31.13 | 60 | 81.76 | 1.61 | 9,458 |
+
+Setup starts at Space on the title and ends at the first playable keyboard poll after choosing Hard. Opening measures Space through the next poll, including placement, traversal and drawing. The clock seed varies with setup time. For example, 32×16 opened fewer tiles than 32×8 and finished sooner. The dense corner test limits flood size and shows the effect of increasing placement from 217 to 1,302 mines. Help always restores the same 40×8 area, keeping its cost nearly constant.
+
+Resident bytes span BASIC program start through the end of arrays after the Hard opening. Every additional 256 tiles cost 256 board bytes and four bitmap bytes. The smallest observed stack gap was 2,665 bytes on the Tandy 200 with an 80-column DVI at 64×24. This measures stack pointer minus array end at one poll. String storage and transient stack growth can consume some of that space.
+
+The 26 paired Model 100 LCD cases matched dev.8 for board, display, timing and resident size. The RAM-ready tokenized file remains 6,790 bytes including the end link.

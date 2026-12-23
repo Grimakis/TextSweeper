@@ -27,6 +27,7 @@ static uchar gBaseMemory[65536], ports[256];
 static uint64_t cycle_delta;
 static unsigned time_reads;
 static unsigned setup_line, reveal_line;
+static int dump_arrays;
 static uint64_t setup_start, reveal_start;
 
 static unsigned read_word(unsigned address) {
@@ -211,6 +212,13 @@ static void snapshot(void) {
         board_record + mine_record + pool_record, read_word(ARRAY_END) - PROGRAM);
     print_hex(LCD, LCD_LENGTH);
     unsigned size = board ? read_word(board + 3) : 0;
+    if (dump_arrays) {
+        unsigned nb = integer_array('N', 'B');
+        if (!board || !nb || size < 3 || read_word(nb + 3) < 3) fail("Missing game arrays");
+        print_hex(board + 8, size - 3);
+        print_hex(nb + 8, read_word(nb + 3) - 3);
+        return;
+    }
     if (size == 1543) print_hex(board + 12, 1536);
     else if (size == 259) print_hex(board + 8, 256);
     else putchar('\n');
@@ -275,13 +283,16 @@ static int call_machine_code(int argc, char **argv) {
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--call") == 0) return call_machine_code(argc, argv);
     int input = 1;
-    if (argc > 7 && strcmp(argv[1], "--measure") == 0) {
+    if (argc > 1 && strcmp(argv[1], "--arrays") == 0) {
+        dump_arrays = 1;
+        input = 2;
+    } else if (argc > 7 && strcmp(argv[1], "--measure") == 0) {
         setup_line = strtoul(argv[2], NULL, 10);
         reveal_line = strtoul(argv[3], NULL, 10);
         input = 4;
     }
     if (argc < input + 4) {
-        fprintf(stderr, "Usage: %s [--measure SETUP_LINE REVEAL_LINE]"
+        fprintf(stderr, "Usage: %s [--arrays | --measure SETUP_LINE REVEAL_LINE]"
                         " M100rom.bin PROGRAM.DO|PROGRAM.BA CLOCK_SECONDS KEYS...\n", argv[0]);
         return 2;
     }

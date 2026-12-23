@@ -60,7 +60,22 @@ python3 -B tests/check_algorithms.py "$work/model100-rom" "$rom" -v
 
 The [BASIC fixture definitions](../tests/algorithm_fixtures.toml) select inclusive source-line ranges and specify the input state and expected result. `entry` names the routine's first line. `return_after` adds a `RETURN` to the temporary program for routines that normally fall through. The [Python tests](../tests/check_algorithms.py) also use exit-line stubs to observe where gameplay branches go. Use `--source path/to/TSWEEP.DO` to run the same tests on another revision.
 
-The BASIC cases cover the clock seed, mine placement, adjacency, reveal and flood fill, chording, the flag toggle, cursor bounds, difficulty selection, victory and loss, confirmation input, and sidebar and bottom-row redraws. The assembly cases execute the embedded `DATA` routines. They check every board coordinate, the adjacency plane and its buffer guards, the selector's eligible ranks and packed writes, row formatting and its buffer guards, all 256 possible decoded byte values, and jump operands that cross a memory page. The extended-display test projects 40- and 80-column BASIC print positions onto the Model 100 LCD and checks Help restoration. Native Tandy 200 and DVI testing remains separate.
+The BASIC cases cover the clock seed, mine placement, adjacency, reveal and flood fill, chording, the flag toggle, cursor bounds, difficulty selection, victory and loss, confirmation input, and sidebar and bottom-row redraws. The assembly cases execute the embedded `DATA` routines. They check every board coordinate, the adjacency plane and its buffer guards, the selector's eligible ranks and packed writes, row formatting and its buffer guards, all 256 possible decoded byte values, and jump operands that cross a memory page. The extended-display test projects 40- and 80-column BASIC print positions onto the Model 100 LCD and checks Help restoration. The allocation test uses the runner’s `--arrays` option to read the complete packed board and neighbor array. It substitutes model and display bytes, selects all six geometries through the production menu, projects visible output onto the 40×8 LCD and checks the complete flood against an independent traversal. The difficulty cases compare all 24 preset selections with actual mine counts, exercise the custom endpoints on each board and check rejection just beyond each limit. A sparse board may win on the first click. The test verifies that all safe tiles were reached before accepting the win prompt. Native Tandy 200 and DVI testing remains separate.
+
+### Run the platform matrix
+
+Use a local rust-m100-core workspace with the DVI emulator, Rust 2024 and Python 3. Set `core` to that workspace, `roms` to a directory containing the original US ROM images named `TRS-80_Model_100.orig.bin`, `TANDY_Model_102.us.orig.bin` and `Tandy_200.us.orig.bin`, and `dvi` to a directory containing `m40.rom`, `m17.rom` and `DVI.DAT`. The keyboard hooks and BASIC pointers depend on these ROMs. Use the RAM-ready build above with its final zero link.
+
+```sh
+cargo build --manifest-path "$core/Cargo.toml" --target-dir "$work/target" -p model100-core --release
+rustc --edition 2024 -O -L dependency="$work/target/release/deps" \
+  --extern model100_core="$work/target/release/libmodel100_core.rlib" \
+  tests/rom_matrix.rs -o "$work/rom-matrix"
+python3 -B tests/benchmark_platforms.py "$work/rom-matrix" "$roms" "$dvi" \
+  "$work/TSWEEP.BA" > "$work/platform.csv"
+```
+
+The probe boots each ROM, selects the display through BASIC, rebases the program links and runs the game. It reads LCD RAM or the DVI controller text buffer. Each CSV row covers a single model, display and size. A complete run exits successfully with 31 data rows. See [Step 8](../TextSweeper-Development-Plan.md#step-8-platform-validation) for the timing and memory definitions.
 
 ### Benchmark first-click setup
 
@@ -84,13 +99,13 @@ python3 -B tests/benchmark_adjacency.py "$work/model100-rom" "$rom" \
 
 For Floyd builds this direct-call timing includes the per-draw test driver, selection and counting. Use the setup benchmark for comparisons to older builds with standalone counting.
 
-Assemble [PLACE_MINE](../assembly_subroutines/PLACE_MINE.8085.ASM) at address zero with ASM80 1.11.14 in `I8080` mode. The first 184 bytes match BASIC lines 52000–52001. The next 33 bytes match the relocation table at line 52002.
+Assemble [PLACE_MINE](../assembly_subroutines/PLACE_MINE.8085.ASM) at address zero with ASM80 1.11.14 in `I8080` mode. The first 243 bytes match BASIC lines 52000–52002. The next 39 bytes match the relocation table at line 52003. For [QUEUE_NEIGHBORS](../assembly_subroutines/QUEUE_NEIGHBORS.8085.ASM), lines 52400–52402 hold 253 bytes of code and line 52403 holds its 31-byte table. The relocator uses single-byte offsets, limiting each code section to 255 bytes. The board IDs and ranks are 16-bit values.
 
 ### Embed machine code in BASIC
 
 Encode each byte as two letters from `A` through `P`, using its high nibble first. Each letter is `chr(ord("A") + nibble)`, so byte `C9` in hex becomes `MJ`. Put each encoded chunk in a quoted `DATA` string. The [decoder](../assembly_subroutines/DECODE_NIBBLES.8085.ASM) is the 35-byte exception. Line 56500 stores its bytes as decimals so BASIC can load the decoder at startup.
 
-Line 56200 passes the string descriptor to the decoder and advances the destination by half the string length. The placement and neighbor routines each carry a table immediately after their instructions. The 32-byte [relocator](../assembly_subroutines/RELOCATE.8085.ASM) at line 52500 reads that table on first click. Each pair gives the offset of a jump operand followed by the offset of its target, relative to the code entry. A zero operand offset ends the table. Keep the offsets at lines 4040 and 12000 for placement and 8030 for neighbors in sync with the code lengths and array sizes.
+Line 56200 passes the string descriptor to the decoder and advances the destination by half the string length. The placement and neighbor routines each carry a table immediately after their instructions. The 32-byte [relocator](../assembly_subroutines/RELOCATE.8085.ASM) at line 52500 reads that table on first click. Each pair gives the offset of a jump operand followed by the offset of its target, relative to the code entry. A zero operand offset ends the table. Keep the offsets at lines 4040 and 12000 for placement and 5000 for neighbors in sync with the code lengths and array sizes.
 
 ## Legacy Python build
 

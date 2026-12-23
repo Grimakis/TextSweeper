@@ -1,177 +1,211 @@
-    ; HL -> TS% words: board address, Floyd upper bound j, first excluded
-    ; tile, exclusion width, exclusion height. Only the address needs 16 bits.
-    ; A = uniform rank in [0,j], or FF for the loss iterator.
+    ; A=0: HL is a 16-bit Floyd draw. A=1: iterate mines for loss.
+    ; TS% words: board base, j, first excluded ID, exclusion width,
+    ; exclusion height, packed board width and last row.
+    ; BASIC writes VARPTR(TS%(0)) into the aligned operand at TS%(6).
     ORG 0
-    MOV E,M
-    INX H
-    MOV D,M
-    INX H
-    CPI 0FFH
-loss_branch:
-    JZ loss
-
-    ; Map ranks to board IDs by skipping each protected row segment.
-    ; Recheck the adjusted ID, since it may now cross the next segment.
-map_rank:
-    PUSH H
-    INX H
+    XCHG
+    LXI H,0
+    MOV C,M
     INX H
     MOV B,M
+    INX H
+    ORA A
+loss_branch:
+    JNZ loss
+    PUSH B
+map_rank:
+    PUSH H              ; j address
     INX H
     INX H
     MOV C,M
     INX H
+    MOV B,M             ; BC = next excluded ID
     INX H
-    MOV H,M
+    MOV A,M
+    INX H
+    INX H
+    PUSH B
+    MOV B,A
+    MOV C,M
+    INX H
+    INX H
+    MOV A,M
+    MOV H,B             ; excluded columns
+    MOV L,C             ; protected rows
+    POP B
+    PUSH PSW            ; row stride
 segment:
-    CMP B
+    MOV A,E
+    SUB C
+    MOV A,D
+    SBB B
 before_branch:
     JC mapped
-    ADD C
-    DCR H
+    MOV A,E
+    ADD H
+    MOV E,A
+    MOV A,D
+    ACI 0
+    MOV D,A
+    DCR L
 last_branch:
     JZ mapped
-    MOV L,A
+    POP PSW
+    PUSH PSW
+    ADD C
+    MOV C,A
     MOV A,B
-    ADI 32
+    ACI 0
     MOV B,A
-    MOV A,L
 segment_branch:
     JMP segment
-
 mapped:
-    MOV L,A
-    MVI H,0
-    MOV B,A
+    POP PSW
+    POP H
+    POP B
+    PUSH B
+    PUSH H
+    MOV H,B
+    MOV L,C
     DAD D
     MOV A,M
     ANI 10H
 fresh_branch:
     JZ fresh
-    ; Floyd collision: earlier iterations only selected ranks below j.
+    ; Collision: j is always free because all earlier draws were below j.
     POP H
-    MOV A,M
+    MOV E,M
+    INX H
+    MOV D,M
+    DCX H
 retry_branch:
     JMP map_rank
-
 fresh:
     MOV A,M
     ORI 10H
     MOV M,A
+    POP B
+    INX SP
+    INX SP
+    LDAX B
+    INR A
+    STAX B
+carry_branch:
+    JNZ geometry
+    INX B
+    LDAX B
+    INR A
+    STAX B
+    DCX B
+geometry:
+    PUSH H
+    LXI H,8
+    DAD B
+    MOV B,M
+    INX H
+    MOV C,M
     POP H
-    INR M
-    PUSH D
-    MOV D,B
-    MOV A,B
-    ANI 1FH
-    MOV E,A
+    ; HL = board address, DE = ID, B = width, C = last row.
+split_branch:
+    CALL split
+    ; D = row, E = column. Start with two columns, two rows.
     MOV A,D
-    RLC
-    RLC
-    RLC
-    ANI 7
-    MOV D,A
-
-    ; Clip horizontally. E becomes the byte offset and C marks a third cell.
-    MOV A,E
-    MVI C,0
+    MVI D,2
     ORA A
-x_left_branch:
-    JZ x_done
-    DCR A
-    CPI 30
-x_right_branch:
-    JZ x_done
-    INR C
-x_done:
-    MOV E,A
-
-    ; Clip vertically, then compute the top-left tile offset.
-    MOV A,D
-    MVI B,2
-    ORA A
-y_top_branch:
-    JZ y_done
-    DCR A
-    CPI 6
-y_bottom_branch:
-    JZ y_done
-    INR B
-y_done:
-    RRC
-    RRC
-    RRC
-    MVI H,0
-    ORA E
+top_branch:
+    JZ horizontal
+    CMP C
+    PUSH PSW
+    MOV A,L
+    SUB B
     MOV L,A
-    POP D
-    DAD D
-
-    LXI D,30       ; A row is 32 bytes. HL advances two bytes below.
-row:
-    INR M          ; Counts never exceed 9, so the state bits are preserved.
-    INX H
-    INR M
-    INX H
-    MOV A,C
+    MOV A,H
+    SBI 0
+    MOV H,A
+    POP PSW
+bottom_branch:
+    JZ horizontal
+    INR D
+horizontal:
+    MOV A,E
+    MVI E,2
     ORA A
-third_cell_branch:
-    JZ next_row
+left_branch:
+    JZ prepare
+    DCX H
+    INR A
+    CMP B
+right_branch:
+    JZ prepare
+    INR E
+prepare:
+    MOV A,B
+    SUB E
+    MOV C,E
+    MOV B,D
+    MOV E,A
+    MVI D,0
+row:
+    PUSH B
+column:
     INR M
-next_row:
+    INX H
+    DCR C
+column_branch:
+    JNZ column
+    POP B
     DAD D
     DCR B
 row_branch:
     JNZ row
     RET
 
-    ; On loss TS%(1) holds the previous ID (initially 255). BASIC
-    ; calls exactly once per mine, so the scan ends at the last mine.
+    ; TS%(1) = previous ID, initially -1. TS%(2) = display stride.
 loss:
-    MOV A,M
-    INR A
     PUSH H
-    MOV L,A
-    MVI H,0
+    MOV E,M
+    INX H
+    MOV D,M
+    MOV H,B
+    MOV L,C
     DAD D
-    MOV B,A
 scan:
+    INX D
+    INX H
     MOV A,M
     ANI 10H
-found_branch:
-    JNZ found
-    INX H
-    INR B
 scan_branch:
-    JMP scan
-found:
+    JZ scan
     POP H
-    MOV M,B
-    ; Return x + y * display stride in TS%(3) for BASIC PRINT @.
+    MOV M,E
+    INX H
+    MOV M,D
+    INX H
+    MOV C,M
     INX H
     INX H
-    MOV E,M         ; TS%(2) = 40 or 80
-    MVI D,0
+    PUSH H              ; TS%(3) = display offset
     INX H
     INX H
-    PUSH H
-    MOV A,B
-    ANI 1FH
-    MOV L,A
+    INX H
+    INX H
+    MOV B,M
+loss_split_branch:
+    CALL split
+    MOV L,E
     MVI H,0
-    MOV A,B
-    RLC
-    RLC
-    RLC
-    ANI 7
-offset_done_branch:
-    JZ store_offset
-add_stride:
+    MOV A,D
+    MOV E,C
+    MVI D,0
+    ORA A
+zero_branch:
+    JZ store
+stride:
     DAD D
     DCR A
 stride_branch:
-    JNZ add_stride
-store_offset:
+    JNZ stride
+store:
     XCHG
     POP H
     MOV M,E
@@ -179,11 +213,31 @@ store_offset:
     MOV M,D
     RET
 
+    ; Split a 16-bit ID by 32 or 64. Preserve HL, BC.
+split:
+    PUSH H
+    MOV H,D
+    MOV L,E
+    MOV A,B
+    DCR A
+    ANA E
+    MOV E,A
+    DAD H
+    DAD H
+    MOV A,B
+    CPI 64
+wide_branch:
+    JZ divided
+    DAD H
+divided:
+    MOV D,H
+    POP H
+    RET
 relocations:
     DB loss_branch+1,loss,before_branch+1,mapped,last_branch+1,mapped
     DB segment_branch+1,segment,fresh_branch+1,fresh,retry_branch+1,map_rank
-    DB x_left_branch+1,x_done,x_right_branch+1,x_done
-    DB y_top_branch+1,y_done,y_bottom_branch+1,y_done
-    DB third_cell_branch+1,next_row,row_branch+1,row
-    DB found_branch+1,found,scan_branch+1,scan
-    DB offset_done_branch+1,store_offset,stride_branch+1,add_stride,0
+    DB carry_branch+1,geometry,split_branch+1,split,top_branch+1,horizontal
+    DB bottom_branch+1,horizontal,left_branch+1,prepare,right_branch+1,prepare
+    DB column_branch+1,column,row_branch+1,row,scan_branch+1,scan
+    DB loss_split_branch+1,split,zero_branch+1,store,stride_branch+1,stride
+    DB wide_branch+1,divided,0

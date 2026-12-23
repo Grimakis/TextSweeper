@@ -1,4 +1,4 @@
-    ; HL = NB%: result word, board base, X bounds, Y bounds, four bitmap bytes.
+    ; HL = NB%: result word, board base, X bounds, Y bounds, width, bitmap length in bytes, bitmap.
     ; A = 1 to include the clipped footprint, 0 to take existing work only.
     ; Return the highest pending ID (or -1), clearing its queued bit.
     ORG 0
@@ -26,24 +26,40 @@ take_branch:
     SUB D
     INR A
     MOV B,A                ; Rows remaining
-    MOV A,D
-    RRC
-    RRC
-    RRC
-    ORA E                  ; First tile ID
     INX H
-    XCHG                   ; DE = bitmap
-    MOV L,A
+    MOV A,M
+    INX H
+    INX H
+    XTHL                   ; HL = board, stack top = bitmap
+    PUSH H
+    MOV L,D
     MVI H,0
-    XTHL                   ; HL = board base, stack top = offset
-    XCHG
-    XTHL                   ; HL = offset, stack top = bitmap
+    DAD H
+    DAD H
+    DAD H
+    DAD H
+    DAD H
+    CPI 64
+width_branch:
+    JNZ add_x
+    DAD H
+add_x:
+    MVI D,0
     DAD D
-    POP D
+    XCHG                   ; DE = 16-bit ID
+    POP H
+    DAD D                  ; HL = board address
 row:
+    ; B remains the row count. Store the column count with it below the bitmap.
+    XTHL
     PUSH B
     PUSH H
-    MOV B,A
+    LXI H,4
+    DAD SP
+    MOV A,M
+    INX H
+    MOV H,M
+    MOV L,A
 column:
     MOV A,M
     CPI 32
@@ -51,20 +67,23 @@ skip_branch:
     JNC advance
     ORI 40H
     MOV M,A
-    PUSH H
+    XTHL                   ; HL = bitmap
     PUSH B
-    MOV A,B
-    RLC
-    RLC
-    ANI 3                  ; Bitmap byte = ID / 64
-    MOV L,A
-    MVI H,0
-    DAD D
-    MOV A,B
+    PUSH H
+    MOV H,D
+    MOV L,E
+    DAD H
+    DAD H
+    MOV C,H                ; ID / 64
+    MVI B,0
+    POP H
+    PUSH H
+    DAD B
+    MOV A,E
     RRC
     RRC
     RRC
-    ANI 7                  ; Bit = (ID / 8) modulo 8
+    ANI 7
     MOV C,A
     INR C
     MVI A,80H
@@ -75,29 +94,46 @@ mask_branch:
     JNZ mask
     ORA M
     MOV M,A
-    POP B
     POP H
+    POP B
+    XTHL
 advance:
     INX H
-    INR B
+    INX D
     DCR C
 column_branch:
     JNZ column
     POP H
-    MOV A,B
     POP B
-    SUB C
-    ADI 32
+    XTHL
     DCR B
 end_branch:
-    JZ take
+    JZ done
+    XTHL
+    DCX H
+    DCX H
+    MOV A,M
+    INX H
+    INX H
+    XTHL
     PUSH B
-    LXI B,32
+    MOV C,A
+    MVI B,0
     DAD B
+    XCHG
+    DAD B
+    XCHG
     POP B
+    MOV A,E
+    SUB C
+    MOV E,A
+    MOV A,D
+    SBI 0
+    MOV D,A
 row_branch:
     JMP row
-
+done:
+    POP H
 take:
     POP H
     PUSH H
@@ -107,35 +143,36 @@ take:
     INX H
     MOV E,M
     INX H
-    MOV D,M                ; DE = board
-    LXI B,8
-    DAD B                  ; Last bitmap byte at NB% + 11
-    MVI C,255              ; Highest tile in candidate group
-    MVI B,4
+    MOV D,M
+    LXI B,6
+    DAD B
+    MOV C,M
+    DAD B                  ; HL = last bitmap byte
 find_byte:
     MOV A,M
     ORA A
 found_branch:
     JNZ find_group
     DCX H
-    MOV A,C
-    SUI 64
-    MOV C,A
-    DCR B
+    DCR C
 byte_branch:
     JNZ find_byte
     POP H
     RET
 find_group:
+    MOV A,C
+    RLC
+    RLC
+    RLC
+    DCR A
+    MOV C,A                ; Highest group in this byte
     MVI B,80H
 test_bit:
     MOV A,B
     ANA M
 group_branch:
     JNZ scan_group
-    MOV A,C
-    SUI 8
-    MOV C,A
+    DCR C
     MOV A,B
     RRC
     MOV B,A
@@ -146,27 +183,35 @@ scan_group:
     PUSH B
     MOV L,C
     MVI H,0
-    DAD D
-    MVI B,8
-    MVI D,0                ; Number of pending tiles seen
+    DAD H
+    DAD H
+    DAD H
+    MOV A,L
+    ORI 7
+    MOV L,A
+    MOV B,H
+    MOV C,L
+    DAD D                  ; HL = address, BC = highest ID in group
+    LXI D,0FFFFH
 scan:
     MOV A,M
     ANI 40H
 empty_branch:
     JZ previous
     MOV A,D
-    ORA A
+    CPI 0FFH
 more_branch:
     JNZ finish
-    INR D
-    MOV E,C                ; Take the first pending tile
+    MOV D,B
+    MOV E,C
     MOV A,M
     ANI 0BFH
     MOV M,A
 previous:
+    MOV A,C
     DCX H
-    DCR C
-    DCR B
+    DCX B
+    ANI 7
 scan_branch:
     JNZ scan
     POP B
@@ -174,7 +219,7 @@ scan_branch:
     MOV A,B
     CMA
     ANA M
-    MOV M,A                ; Last queued tile in this group
+    MOV M,A
 result_branch:
     JMP result
 finish:
@@ -184,11 +229,11 @@ result:
     POP H
     MOV M,E
     INX H
-    MVI M,0
+    MOV M,D
     RET
-
-    DB take_branch+1,take,skip_branch+1,advance,mask_branch+1,mask
-    DB column_branch+1,column,end_branch+1,take,row_branch+1,row
+relocations:
+    DB take_branch+1,take,width_branch+1,add_x,skip_branch+1,advance
+    DB mask_branch+1,mask,column_branch+1,column,end_branch+1,done,row_branch+1,row
     DB found_branch+1,find_group,byte_branch+1,find_byte
     DB group_branch+1,scan_group,bit_branch+1,test_bit
     DB empty_branch+1,previous,more_branch+1,finish,scan_branch+1,scan

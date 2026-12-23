@@ -1,19 +1,14 @@
-    ; Setup Simulates Call from BASIC
-    LXI H, 2042 ; CAAL arg3; VARPTR(0)
-    MVI M, 00 ; X input, POKE into VARPT(0)
-    INX H
-    MVI M ,07 ; y input, POKE into VARPT(0)+1
-    DCX H
-	
-    ; Clear Register E  
+    ; HL -> input x,y followed by minX,maxX,minY,maxY.
+    ; BASIC patches the two upper-bound additions with 256 - max coordinate.
+    ORG 0
     MVI E, 00
-    
+
     ; Load X and Y from Memory
     MOV B, M
     INX H
     MOV C, M
     INX H
-    
+
     ; Calculates X-Lower Bound
     MOV A, B
     MVI D, 1
@@ -21,7 +16,7 @@
     ADC E
     MOV M, A
     INX H
-    
+
     ; Calculates X-Upper Bound
     MOV A,B
     MVI D, 225
@@ -31,7 +26,7 @@
     SBB E
     MOV M, A
     INX H
-    
+
     ; Calculate Y-Lower Bound
     MOV A, C
     MVI D, 1
@@ -39,8 +34,8 @@
     ADC E
     MOV M, A
     INX H
-    
-    ; Calculates X-Upper Bound
+
+    ; Calculates Y-Upper Bound
     MOV A,C
     MVI D, 249
     ADD D
@@ -48,7 +43,5 @@
     INR A
     SBB E
     MOV M, A
-    
-    RET
 
-      
+    RET

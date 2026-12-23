@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from algorithm_harness import SOURCE, AlgorithmHarness
-from check_model100 import CELLS, FLAG, HEIGHT, WIDTH, neighbors, parse_snapshots
+from check_model100 import CELLS, FLAG, HEIGHT, WIDTH, move, neighbors, parse_snapshots
 
 TILES = tuple((x, y) for y in range(HEIGHT) for x in range(WIDTH))
 CODE = 0xa000
@@ -29,8 +29,37 @@ def left_pane():
     return 52450 in HARNESS.lines
 
 
+def display_program(model, rows, stride):
+    """Substitute the ROM display bytes while retaining production detection."""
+    lines = dict(HARNESS.lines)
+    if 31500 not in lines:
+        lines[100] = f"YO%={stride}:LD%=1:ZZ%=0"
+        del lines[115]
+        return lines
+    base = 61192 if model == 171 else 63035
+    values = {1: model, 63035: 8, 63036: 40, 61192: 16, 61193: 40}
+    values.update({base: rows, base+1: stride})
+    for number in (100, 105, 115):
+        for address, value in values.items():
+            lines[number] = lines[number].replace(f"PEEK({address})", str(value))
+    lines[95] += ":ZZ%=0"
+    return lines
+
+
+def project_board(lines):
+    # Project the top-left 40x8 onto the Model 100 LCD. Route offscreen
+    # writes to its final cell, which closing Help will reconstruct.
+    lines[16085] = "IF Y%<8 THEN " + lines[16085].replace("STRING$(BW%,239)", "STRING$(32,239)")
+    program = "".join(f"{n} {line}\n" for n, line in lines.items())
+    program = re.sub(r"PRINT\s*@\s*([^,]+),", r"ZZ%=\1:GOSUB 58000:PRINT@ZZ%,", program)
+    program += "58000 IF ZZ%<0 OR ZZ%>=BH%*YO% THEN ERROR 5\n"
+    program += "58010 IF ZZ%>=8*YO% OR ZZ% MOD YO%>=40 THEN ZZ%=319:RETURN\n"
+    program += "58020 ZZ%=(ZZ%\\YO%)*40+(ZZ% MOD YO%):RETURN\n"
+    return program
+
+
 def uses_bitmap():
-    return "NB%(6)" in HARNESS.lines.get(52410, "")
+    return HARNESS.wide_ids or "NB%(6)" in HARNESS.lines.get(52410, "")
 
 
 def loader_sections():
@@ -172,6 +201,51 @@ class BasicAlgorithmTests(unittest.TestCase):
                             else bytes(expected["bytes"]))
                     self.assertEqual(snapshot.screen[offset : offset + len(data)], data)
 
+    def test_size_menu_by_display(self):
+        if 31500 not in HARNESS.lines:
+            self.skipTest("Requires minefield selection")
+        labels = [f"{n}. {width} x {height}".encode()
+                  for n, (width, height) in enumerate(
+                      ((32, 8), (32, 16), (32, 24), (64, 8), (64, 16), (64, 24)), 1)]
+        for model, rows, stride, options in (
+            (51, 8, 40, 0), (167, 8, 40, 0), (171, 16, 40, 2),
+            (51, 25, 40, 3), (171, 25, 40, 3), (51, 25, 80, 6), (171, 25, 80, 6),
+        ):
+            with self.subTest(model=model, rows=rows, stride=stride), TemporaryDirectory() as folder:
+                listing = Path(folder) / "menu.DO"
+                listing.write_text(project_board(display_program(model, rows, stride)))
+                keys = [" "]
+                if options:
+                    keys.extend(["0x" + str(options+1), str(options)])
+                result = HARNESS.run(HARNESS.rom, listing, "0", *keys)
+                snapshots = parse_snapshots(result.stdout.decode())
+                self.assertIn(b"Select Difficulty", snapshots[-1].screen)
+                if options:
+                    menu = snapshots[0].screen
+                    self.assertIn(b"Select Minefield Size", menu)
+                    self.assertEqual(menu, snapshots[1].screen)
+                    self.assertEqual([label for label in labels if label in menu], labels[:options])
+
+    def test_replay_can_resize(self):
+        if 31500 not in HARNESS.lines:
+            self.skipTest("Requires minefield selection")
+        with TemporaryDirectory() as folder:
+            listing = Path(folder) / "replay.DO"
+            listing.write_text(project_board(display_program(171, 25, 80)))
+            keys = " 65217\r "
+            result = HARNESS.run("--arrays", HARNESS.rom, listing, "0", keys)
+            board = bytes.fromhex(result.stdout.decode().splitlines()[2])
+            self.assertEqual(len(board), 1536)
+            target = next(i for i, tile in enumerate(board) if tile & 16)
+            hit = move((32, 11), (target % 64, target // 64)) + " "
+            result = HARNESS.run(HARNESS.rom, listing, "0", keys + hit, "y ", "11")
+            lost, menu, ready = parse_snapshots(result.stdout.decode())
+            self.assertIn(b"LOSE!", lost.screen)
+            self.assertIn(b"Select Minefield Size", menu.screen)
+            self.assertEqual(ready.board_bytes, 256)
+            self.assertEqual(ready.remaining, 226)
+            self.assertEqual(ready.board, (0,) * (3 * CELLS))
+
     def test_help_on_extended_displays(self):
         if not left_pane():
             self.skipTest("Requires the shared Help overlay")
@@ -179,9 +253,7 @@ class BasicAlgorithmTests(unittest.TestCase):
         # outside the upper-left 40x8. This exercises the BASIC layout only.
         reference = None
         for stride in (40, 80):
-            lines = dict(HARNESS.lines)
-            lines[100] = f"YO%={stride}:LD%=1:ZZ%=0"
-            del lines[115]
+            lines = display_program(51, 25, stride)
             program = "".join(f"{number} {text}\n" for number, text in lines.items())
             program = re.sub(r"PRINT\s*@\s*([^,]+),", r"ZZ%=\1:GOSUB 58000:PRINT@ZZ%,", program)
             program += "58000 IF ZZ%<0 OR ZZ%>=8*YO% OR ZZ% MOD YO%>=40 THEN ERROR 5\n"
@@ -189,7 +261,7 @@ class BasicAlgorithmTests(unittest.TestCase):
             with TemporaryDirectory() as folder:
                 listing = Path(folder) / "display.DO"
                 listing.write_text(program)
-                result = HARNESS.run(HARNESS.rom, listing, "0", " 1 ", "H", "h")
+                result = HARNESS.run(HARNESS.rom, listing, "0", " 11 " if 31500 in lines else " 1 ", "H", "h")
             opened, help_screen, restored = parse_snapshots(result.stdout.decode())
             self.assertIn(b"Help Menu / Return:", help_screen.screen)
             self.assertEqual(opened.screen, restored.screen)
@@ -254,7 +326,8 @@ class BasicAlgorithmTests(unittest.TestCase):
 
     def run_reveal(self, mines, start, *, flags=(), revealed=(), checks=()):
         if uses_bitmap():
-            checks = tuple("(NB%(4) OR NB%(5))=0" if check == "W%=0" else check
+            empty = "(NB%(5) OR NB%(6))=0" if HARNESS.wide_ids else "(NB%(4) OR NB%(5))=0"
+            checks = tuple(empty if check == "W%=0" else check
                            for check in checks)
         return HARNESS.basic(
             [*([(55100, 55100)] if 52400 in HARNESS.lines else []),
@@ -375,11 +448,150 @@ class BasicAlgorithmTests(unittest.TestCase):
                     checks=(f"S%(0,0,1)={expected}", f"S%(0,0,0)={state}", "QE%=1"),
                 )
 
+    def test_counter_shrinks_from_four_digits_without_touching_board(self):
+        if "NI%" not in HARNESS.lines.get(52410, ""):
+            self.skipTest("Requires dynamic board counter")
+        screen = HARNESS.basic(
+            [(17300, 17300)], 17300,
+            setup=('YO%=40:PRINT@208,CHR$(255);:MC%=1506:GOSUB 17300:MC%=999',),
+        ).screen
+        self.assertEqual(screen[200:209], b"     999" + bytes([FLAG]))
+
+    def test_dynamic_board_and_bitmap(self):
+        if "NI%" not in HARNESS.lines.get(52410, ""):
+            self.skipTest("Requires variable-length board and bitmap")
+        for width in (32, 64):
+            for height in (8, 16, 24):
+                with self.subTest(width=width, height=height):
+                    self.check_dynamic_board(width, height)
+
+        # Start in the last bitmap byte, beyond all smaller allocations.
+        self.check_dynamic_board(64, 24, corner=True)
+
+    def test_scaled_difficulty_menus(self):
+        if 14108 not in HARNESS.lines:
+            self.skipTest("Requires area-scaled mine counts")
+        with TemporaryDirectory() as folder:
+            listing = Path(folder) / "difficulty.DO"
+            listing.write_text(project_board(display_program(51, 25, 80)))
+            for choice, scale in enumerate((1, 2, 3, 2, 4, 6), 1):
+                with self.subTest(choice=choice):
+                    maximum = 217 * scale
+                    output = HARNESS.run(HARNESS.rom, listing, "0", f" {choice}", "5",
+                                         "9\r", f"{maximum+1}\r")
+                    menu, prompt, low, high = parse_snapshots(output.stdout.decode())
+                    for name, base in (("Easy", 30), ("Medium", 46), ("Hard", 52), ("Classic", 36)):
+                        self.assertRegex(menu.screen, rb"%s +\(%d\)" % (name.encode(), base*scale))
+                    limits = f"(10-{maximum})".encode()
+                    self.assertIn(b"5. Custom " + limits, menu.screen)
+                    self.assertIn(limits, prompt.screen)
+                    self.assertEqual(prompt.screen, low.screen)
+                    self.assertEqual(prompt.screen, high.screen)
+
+    def test_scaled_minefields(self):
+        if 14108 not in HARNESS.lines:
+            self.skipTest("Requires area-scaled mine counts")
+        for width in (32, 64):
+            for height in (8, 16, 24):
+                scale = width * height // 256
+                # Hard is covered by test_dynamic_board_and_bitmap.
+                for key, count in (("1", 30*scale), ("2", 46*scale), ("4", 36*scale),
+                                   ("510\r", 10), (f"5{217*scale}\r", 217*scale)):
+                    with self.subTest(width=width, height=height, mines=count):
+                        self.check_dynamic_board(width, height, difficulty=key, expected=count)
+
+    def check_dynamic_board(self, width, height, corner=False, difficulty="3", expected=None):
+        cells = width * height
+        if expected is None:
+            expected = 52 * (cells // 256 if 14108 in HARNESS.lines else 1)
+        bitmap_bytes = cells // 64
+        stride = 40 if width == 32 else 80
+        lines = display_program(171 if width == 32 and height == 16 else 51,
+                                16 if width == 32 and height == 16 else 25, stride)
+        choice = ""
+        if 31500 in lines:
+            choice = str(height//8 + (3 if width == 64 else 0))
+        else:
+            lines[120] = f"BW%={width}:BH%={height}:BO%=8"
+        program = project_board(lines)
+        with TemporaryDirectory() as folder:
+            listing = Path(folder) / "allocated.DO"
+            listing.write_text(program)
+            moves = "d"*(width//2-1) + "s"*(height//2) if corner else ""
+            output = HARNESS.run("--arrays", HARNESS.rom, listing, "0", " "+choice+difficulty, moves+" ", "hh")
+        snapshots = iter(output.stdout.decode().splitlines())
+        ready, opened, restored = list(zip(*[snapshots]*4, strict=True))
+        self.assertEqual(bytes.fromhex(ready[2]), bytes(cells))
+        ready_screen = bytes.fromhex(ready[1])
+        self.assertEqual(int(ready_screen[200:208]), cells-expected)
+        self.assertEqual(ready_screen[208], 239)
+        self.assertEqual(bytes.fromhex(ready[3])[10:10+bitmap_bytes], bytes(bitmap_bytes))
+        self.assertEqual(opened[2:], restored[2:])
+        board = bytes.fromhex(restored[2])
+        nb = bytes.fromhex(restored[3])
+        self.assertEqual(len(board), cells)
+        self.assertEqual(len(nb), 10 + bitmap_bytes + 284)
+        self.assertEqual(nb[8:10], bytes((width, bitmap_bytes)))
+        self.assertEqual(nb[10:10+bitmap_bytes], bytes(bitmap_bytes))
+        self.assertEqual(nb[:2], b"\xff\xff")
+        self.assertFalse(any(tile & 64 for tile in board))
+
+        def nearby(i):
+            y, x = divmod(i, width)
+            return {r*width+c for r in range(max(y-1, 0), min(y+2, height))
+                    for c in range(max(x-1, 0), min(x+2, width))}
+
+        mines = {i for i, tile in enumerate(board) if tile & 16}
+        start = cells-1 if corner else ((height-1)//2)*width + width//2
+        self.assertEqual(len(mines), expected)
+        self.assertFalse(nearby(start) & mines)
+        counts = [len(nearby(i) & mines) for i in range(cells)]
+        self.assertEqual([tile & 15 for tile in board], counts)
+        pending, seen = {start}, set()
+        while pending:
+            tile = pending.pop()
+            seen.add(tile)
+            if counts[tile] == 0:
+                pending.update(nearby(tile) - seen)
+        if cells > 256:
+            self.assertGreaterEqual(max(seen), 256)
+        self.assertEqual({i for i, tile in enumerate(board) if tile & 128}, seen)
+        screen = bytes.fromhex(restored[1])
+        remaining = cells - len(seen) - expected
+        if not remaining:
+            # A sparse board can be solved by the opening flood alone.
+            self.assertIn(b"WIN!", screen)
+            self.assertIn(b"(Y/N)", screen)
+            self.assertEqual(opened[1], restored[1])
+            return
+        self.assertEqual(int(screen[200:208]), remaining)
+        for row in range(8):
+            for col in range(32):
+                tile = row*width+col
+                glyph = (48+counts[tile] if counts[tile] else 32) if tile in seen else 239
+                self.assertEqual(screen[row*40+8+col], glyph)
+
+    def test_wide_call_arguments_and_bounds(self):
+        if not HARNESS.wide_ids:
+            self.skipTest("Requires word-sized tile IDs")
+        # Supply the larger storage explicitly while game allocation remains 32x8.
+        # Protect the last 2x2. A second draw of 255 must fall back to rank 256.
+        HARNESS.basic(
+            [(4040, 4045), (55100, 55100), *loader_sections()], 4040,
+            setup=("BW%=64:BH%=24", HARNESS.geometry, "GOSUB 50000",
+                   "DIM S%(767):TX%=0:TS%(1)=255:TS%(2)=1470:TS%(3)=2:TS%(4)=2",
+                   "XY%(0)=23*256+63:CALL VARPTR(XY%(3)),0,VARPTR(XY%(0))"),
+            exits={4046: "CALL TX%,0,255:CALL TX%,0,255:TS%(1)=1531:CALL TX%,0,1531"},
+            checks=("XY%(1)=63*256+62", "XY%(2)=23*256+22", "NB%(4)=24*256+64",
+                    "TS%(1)=1532", "PEEK(TS%(0)+255)=17", "PEEK(TS%(0)+256)=17",
+                    "PEEK(TS%(0)+1533)=17", "PEEK(TS%(0)+1534)=1"),
+        )
+
     def test_basic_geometry_is_independent_of_screen_stride(self):
         if "BW%=" not in HARNESS.lines.get(120, ""):
             self.skipTest("Requires BASIC geometry")
         # Exercise drawing and indexing in isolation from the assembly routines.
-        setup = ("BW%=16:BH%=6:BO%=11:YO%=40", HARNESS.lines[125])
+        setup = ("BW%=16:BH%=6:BO%=11:YO%=40", HARNESS.geometry)
         screen = HARNESS.basic(
             [(16080, 16180), (17200, 17200)], 16080, setup=setup, return_after=16180,
             checks=("X%=8", "Y%=2", "BC%=96", "XM%=15", "YM%=5"),
@@ -403,17 +615,19 @@ class BasicAlgorithmTests(unittest.TestCase):
                 )
 
     def test_preset_and_custom_difficulty_bounds(self):
+        prefix = (HARNESS.lines[14108],) if 14108 in HARNESS.lines else ()
+        helper = [(32100, 32100)] if 32100 in HARNESS.lines else []
         for preset, count in enumerate((30, 46, 52, 36), 1):
             with self.subTest(preset=preset):
                 HARNESS.basic(
-                    [(14130, 14130), (15100, 15100)], 14130, setup=(f"N%={preset}",),
+                    [(14130, 14130), (15100, 15100), *helper], 14130, setup=(*prefix, f"N%={preset}"),
                     exits={15101: "QE%=1"}, checks=(f"MN%={count}", f"MC%={CELLS-count}"),
                 )
         for count in (9, 10, 217, 218):
             with self.subTest(custom=count):
                 accepted = 10 <= count <= 217
                 HARNESS.basic(
-                    [(14300, 14300), (15100, 15100)], 14300, setup=(f"MN%={count}",),
+                    [(14300, 14300), (15100, 15100)], 14300, setup=(*prefix, f"MN%={count}"),
                     exits={14250: "QE%=0", 15101: "QE%=1"},
                     checks=(f"QE%={int(accepted)}", f"MC%={CELLS-count if accepted else 0}"),
                 )
@@ -432,12 +646,7 @@ class AssemblyAlgorithmTests(unittest.TestCase):
         if not uses_bitmap():
             self.skipTest("Requires bitmap traversal")
         entry, board = 0xa0e0, 0xb2fa
-        code = HARNESS.machine_code(52400) + HARNESS.machine_code(52401)
-        offsets = HARNESS.machine_code(52402)
-        self.assertEqual(offsets[-1], 0)
-        for operand, target in zip(offsets[:-1:2], offsets[1:-1:2], strict=True):
-            self.assertEqual(struct.unpack_from("<H", code, operand)[0], target)
-            struct.pack_into("<H", code, operand, entry + target)
+        code = HARNESS.relocated(52400, entry)
 
         def summary(state):
             bits = 0
@@ -460,6 +669,8 @@ class AssemblyAlgorithmTests(unittest.TestCase):
             selected = max((i for i, tile in enumerate(expected) if tile & 64), default=-1)
             if selected >= 0:
                 expected[selected] &= ~64
+            if HARNESS.wide_ids:
+                bounds += bytes((WIDTH, CELLS // 64))
             params = struct.pack("<hH", -1, board) + bounds + summary(state)
             ram, _ = HARNESS.assembly(
                 code, entry=entry, accumulator=int(center is not None), hl=BUFFER,
@@ -468,7 +679,7 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                         (ALTLCD, b"\xcc" * LCD_BYTES)),
             )
             output = struct.pack("<hH", selected, board) + bounds + summary(expected)
-            self.assertEqual(ram[BUFFER - 1:BUFFER + 13], b"\x5a" + output + b"\xa5")
+            self.assertEqual(ram[BUFFER - 1:BUFFER + len(output) + 1], b"\x5a" + output + b"\xa5")
             self.assertEqual(ram[board - 1:board + CELLS + 1], b"\x5a" + expected + b"\xa5")
             self.assertEqual(ram[ALTLCD:ALTLCD + LCD_BYTES], b"\xcc" * LCD_BYTES)
             return expected
@@ -661,16 +872,91 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                              for tile, count in zip(TILES, count_neighbors(mines), strict=True))
             self.assertEqual(board, expected, start)
 
+    def test_wide_geometry(self):
+        if not HARNESS.wide_ids:
+            self.skipTest("Requires word-sized tile IDs")
+        entry, plane, params = 0xa0f0, 0xb1fa, 0xbc00
+        place = HARNESS.placement_code(entry, params)
+        queue = HARNESS.relocated(52400, entry)
+        for width, height in ((32, 16), (32, 24), (64, 8), (64, 16), (64, 24)):
+            cells = width * height
+            stride = 40 if width == 32 else 80
+            bounds = HARNESS.machine_code(50000)
+            bounds[15], bounds[31] = 257-width, 257-height
+
+            def footprint(tile):
+                y, x = divmod(tile, width)
+                return {i for i in range(cells)
+                        if abs(i % width-x) <= 1 and abs(i // width-y) <= 1}
+
+            for tile in (0, width-1, 254, 255, 256, 257, cells-width, cells-1):
+                with self.subTest(shape=(width, height), tile=tile):
+                    y, x = divmod(tile, width)
+                    ram, _ = HARNESS.assembly(bounds, hl=params, memory=((params, bytes((x, y))),))
+                    limits = ram[params+2:params+6]
+                    self.assertEqual(limits, bytes((max(0, x-1), min(width-1, x+1),
+                                                    max(0, y-1), min(height-1, y+1))))
+                    # Include pending groups on both sides of the 255/256 boundary.
+                    pending = {7, 255, 256, cells-2}
+                    flags = {tile, 254}
+                    pending -= flags
+                    initial = bytes(64*(i in pending) + 32*(i in flags) for i in range(cells))
+                    def bitmap(ids):
+                        bits = sum(1 << group for group in {i // 8 for i in ids})
+                        return bits.to_bytes(cells // 64, "little")
+
+                    header = struct.pack("<H", plane) + limits + bytes((width, cells // 64))
+                    for expand in (1, 0, 0):
+                        before = struct.pack("<h", -1) + header + bitmap(pending)
+                        ram, _ = HARNESS.assembly(queue, entry=entry, accumulator=expand, hl=params,
+                            memory=((params-1, b"\x5a" + before + b"\xa5"),
+                                    (plane-1, b"\x5a" + initial + b"\xa5")))
+                        if expand:
+                            pending |= footprint(tile) - flags
+                        selected = max(pending)
+                        pending.remove(selected)
+                        after = struct.pack("<h", selected) + header + bitmap(pending)
+                        initial = bytes(64*(i in pending) + 32*(i in flags) for i in range(cells))
+                        self.assertEqual(ram[params-1:params+len(after)+1], b"\x5a"+after+b"\xa5")
+                        self.assertEqual(ram[plane-1:plane+cells+1], b"\x5a"+initial+b"\xa5")
+
+                    # Force a long scan including the first and last cells.
+                    state = bytes(16*(i == tile) for i in range(cells))
+                    header = struct.pack("<6H", plane, 65535, stride, 0, 0, width)
+                    ram, _ = HARNESS.assembly(place, entry=entry, accumulator=1,
+                                              memory=((params, header), (plane, state)))
+                    self.assertEqual(struct.unpack_from("<3H", ram, params+2),
+                                     (tile, stride, y*stride+x))
+                    self.assertEqual(ram[plane:plane+cells], state)
+
+            for start in (0, 255, 256, cells//2+width//2, cells-1):
+                with self.subTest(shape=(width, height), opening=start):
+                    eligible = sorted(set(range(cells)) - footprint(start))
+                    # Carry j through 255. Try both boundary ranks and force collisions.
+                    draws = [0, 0, 255, 256] + [(j*73+5) % (j+1) for j in range(258, len(eligible))]
+                    mines = set()
+                    for j, rank in enumerate(draws, 254):
+                        mines.add(eligible[j] if eligible[rank] in mines else eligible[rank])
+                    expected = bytearray([32] * cells)
+                    for mine in mines:
+                        expected[mine] |= 16
+                        for neighbor in footprint(mine):
+                            expected[neighbor] += 1
+                    board, _ = HARNESS.floyd_draws((start % width, start // width), draws, width, height)
+                    self.assertEqual(board, expected)
+
     def test_loss_iterator_screen_offsets(self):
         if not HARNESS.floyd:
             self.skipTest("Requires list-free loss")
         entry = 0xa0f0
-        code = HARNESS.placement_code(entry)
+        code = HARNESS.placement_code(entry, RESULT)
         for stride in (40, 80):
             for previous, tile in ((255, 0), (0, 31), (31, 32), (32, 255)):
                 state = bytes(32 + 16 * (i == tile) for i in range(256))
+                if HARNESS.wide_ids and previous == 255:
+                    previous = 65535
                 ram, _ = HARNESS.assembly(code, entry=entry, accumulator=255, hl=RESULT, memory=(
-                    (RESULT, struct.pack("<4H", BUFFER, previous, stride, 65535)),
+                    (RESULT, struct.pack("<6H", BUFFER, previous, stride, 65535, 0, 32)),
                     (BUFFER, state),
                 ))
                 expected = (BUFFER, tile, stride, tile % 32 + tile // 32 * stride)

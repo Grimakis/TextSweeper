@@ -55,7 +55,7 @@ class AlgorithmHarness:
             add(number, f"{statements}:GOTO {CHECK_LINE}")
 
         if "BW%=" in self.lines.get(120, ""):
-            setup = (self.lines[95], self.lines[120], self.lines[125], *setup)
+            setup = (self.lines[95], self.lines[120], self.geometry, *setup)
         for number, statement in enumerate(setup, 59000):
             add(number, statement)
         call_line = 59000 + len(setup)
@@ -115,43 +115,64 @@ class AlgorithmHarness:
         return bytes(0x8000) + ram, int(result.stderr)
 
     @property
+    def geometry(self):
+        return self.lines[50005 if 50005 in self.lines else 125]
+
+    @property
     def packed_board(self):
-        return self.lines.get(16070, "").startswith("DIM S%(127)")
+        return self.lines.get(16070, "").startswith(("DIM S%(127)", r"DIM S%(BC%\2-1)"))
+
+    @property
+    def wide_ids(self):
+        return "TS%(6)" in self.lines.get(52010, "")
 
     @property
     def floyd(self):
-        return "TS%(5)" in self.lines.get(52010, "")
+        return self.wide_ids or "TS%(5)" in self.lines.get(52010, "")
 
-    def placement_code(self, entry):
-        code = self.machine_code(52000) + self.machine_code(52001)
-        offsets = self.machine_code(52002)
+    def relocated(self, line, entry):
+        parts = 3 if self.wide_ids else 2
+        code = bytearray().join(self.machine_code(line+i) for i in range(parts))
+        offsets = self.machine_code(line+parts)
         if not offsets or offsets[-1] != 0:
-            raise AssertionError("Missing placement relocation terminator")
+            raise AssertionError(f"Missing relocation terminator at {line}")
         for operand, target in zip(offsets[:-1:2], offsets[1:-1:2], strict=True):
             if struct.unpack_from("<H", code, operand)[0] != target:
-                raise AssertionError(f"Wrong placement jump at {operand}")
+                raise AssertionError(f"Wrong jump at {line} byte {operand}")
             struct.pack_into("<H", code, operand, entry + target)
         return code
 
-    def floyd_draws(self, start, draws):
-        entry, plane, params = 0xa8f0, 0xb1e1, 0xb400
-        protected = neighbors(*start)
-        first = min(32 * y + x for x, y in protected)
-        width = len({x for x, y in protected})
-        limit = 256 - len(protected)
-        header = struct.pack("<5H", plane, limit - len(draws), first, width, len(protected) // width)
-        # LXI H,params / MVI A,rank / CALL entry for each draw, then RET.
-        driver = b"".join(struct.pack("<BHBBBH", 0x21, params, 0x3e, rank, 0xcd, entry)
-                          for rank in draws) + b"\xc9"
-        ram, cycles = self.assembly(driver, memory=(
-            (entry, self.placement_code(entry)), (params, header),
-            (plane - 1, b"\x5a" + bytes([32]) * 256 + b"\xa5"),
+    def placement_code(self, entry, params):
+        code = self.relocated(52000, entry)
+        if self.wide_ids:
+            struct.pack_into("<H", code, 2, params)
+        return code
+
+    def floyd_draws(self, start, draws, columns=32, rows=8):
+        entry, plane, params = 0xa8f0, 0xb1e1, 0xbb00
+        x, y = start
+        left, top = max(x-1, 0), max(y-1, 0)
+        width, height = min(columns, x+2)-left, min(rows, y+2)-top
+        cells = columns * rows
+        limit = cells - width * height
+        header = struct.pack("<5H", plane, limit-len(draws), columns*top+left, width, height)
+        if self.wide_ids:
+            header += bytes((columns, rows-1))
+        # LXI H,argument / MVI A,mode or rank / CALL entry for each draw.
+        driver = bytearray()
+        for rank in draws:
+            hl, a = (rank, 0) if self.wide_ids else (params, rank)
+            driver.extend(struct.pack("<BHBBBH", 0x21, hl, 0x3e, a, 0xcd, entry))
+        driver.append(0xc9)
+        ram, cycles = self.assembly(driver, entry=0xc000, memory=(
+            (entry, self.placement_code(entry, params)), (params, header),
+            (plane - 1, b"\x5a" + bytes([32]) * cells + b"\xa5"),
         ))
-        if ram[plane - 1] != 0x5a or ram[plane + 256] != 0xa5:
+        if ram[plane - 1] != 0x5a or ram[plane + cells] != 0xa5:
             raise AssertionError("Placement wrote outside the board")
         if struct.unpack_from("<H", ram, params + 2)[0] != limit:
             raise AssertionError("Wrong final Floyd bound")
-        return ram[plane:plane + 256], cycles
+        return ram[plane:plane + cells], cycles
 
     def adjacency(self, mines):
         if self.floyd:

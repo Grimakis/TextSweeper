@@ -7,11 +7,11 @@ An implementation of Minesweeper for the TRS-80 Model 100 in BASIC with 8085 ass
 
 ## Overview
 
-TextSweeper brings the classic Minesweeper game to the TRS-80 Model 100 and compatible computers. The game features a 32×8 tile minefield displayed on the 40-column or 80-column screen, with optimized assembly routines for smooth gameplay on 1980s hardware.
+TextSweeper brings the classic Minesweeper game to the TRS-80 Model 100 and compatible computers. The development build supports minefields from 32×8 to 64×24, depending on the display.
 
 ## Features
 
-- **Multiple difficulty levels**: Easy, Medium, Hard, Classic, and Custom (10-217 mines)
+- **Multiple difficulty levels**: Easy, Medium, Hard, Classic, and Custom (10 mines up to the displayed limit)
 - **Chord reveal**: Click a satisfied tile to reveal all adjacent tiles automatically
 - **Hardware optimization**: Assembly subroutines for mine generation and boundary calculations
 - **Multi-platform support**: Works on Model 100, 102, 200, and DVI
@@ -25,9 +25,20 @@ TextSweeper brings the classic Minesweeper game to the TRS-80 Model 100 and comp
 - TRS-80 Disk/Video Interface (DVI)
 - 40-column and 80-column display modes
 
+## Minefield selection
+
+After pressing Space on the title screen, choose a size by number, then select the difficulty. On the Model 100/102 internal LCD, Space goes directly to difficulty. Starting another game lets you choose again.
+
+| Display | Available sizes in key order |
+| --- | --- |
+| Model 100/102 LCD | 32×8 automatically |
+| Tandy 200 LCD | 1. 32×8, 2. 32×16 |
+| DVI 40 columns | 1. 32×8, 2. 32×16, 3. 32×24 |
+| DVI 80 columns | 1. 32×8, 2. 32×16, 3. 32×24, 4. 64×8, 5. 64×16, 6. 64×24 |
+
 ## Controls
 
-In the development build, the left eight columns hold game status and prompts. The 32×8 board starts in column 9. Press H to display controls over this area and H again to restore your game.
+In the development build, the left eight columns hold game status and prompts. The board starts in column 9. Press H to display controls over this area and H again to restore your game.
 
 | Key | Action |
 | --- | ------ |
@@ -39,13 +50,15 @@ In the development build, the left eight columns hold game status and prompts. T
 
 ## Difficulty Options
 
-| Setting | Mines | Density |
-| ------- | ----- | ------- |
-| Easy | 30 | 11.72% |
-| Medium | 46 | 17.97% |
-| Hard | 52 | 20.31% |
-| Classic | 36 | 14.06% |
-| Custom | 10-217 | Variable |
+The four presets keep the same mine density on every board. The menu shows the number of mines for the selected size. Custom accepts any whole number from 10 through the displayed maximum.
+
+| Board | Easy | Medium | Hard | Classic | Custom |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32×8 | 30 | 46 | 52 | 36 | 10–217 |
+| 32×16 or 64×8 | 60 | 92 | 104 | 72 | 10–434 |
+| 32×24 | 90 | 138 | 156 | 108 | 10–651 |
+| 64×16 | 120 | 184 | 208 | 144 | 10–868 |
+| 64×24 | 180 | 276 | 312 | 216 | 10–1,302 |
 
 ## Repository Structure
 
@@ -61,7 +74,7 @@ Performance-critical routines written in 8085 assembly:
 
 - **`CALC_BOUND.8085.ASM`** - Calculate adjacent tile boundaries
 - **`PLACE_MINE.8085.ASM`** - Sample mines, update counts and locate mines for the loss display
-- **`QUEUE_NEIGHBORS.8085.ASM`** - Track pending reveals with a four-byte group bitmap
+- **`QUEUE_NEIGHBORS.8085.ASM`** - Track pending reveals using one bitmap byte per 64 tiles
 - **`BOARD_ROW.8085.ASM`** - Format a row of packed tiles for BASIC to print
 
 ### Documentation
@@ -99,7 +112,7 @@ Assembly subroutines are stored as DATA statements in the BASIC code and loaded 
 ### Memory Layout
 - **Help overlay**: Rebuilds the upper-left 40×8 area from game state using a 32-character row buffer
 - **Assembly routines**: Loaded dynamically into BASIC arrays
-- **Game state**: `S%(127)` stores one byte per tile, with flags and the adjacent mine count
+- **Game state**: `S%` stores one byte per tile, with flags and the adjacent mine count
 
 See [docs/VARIABLES.md](docs/VARIABLES.md) for complete memory and variable documentation.
 

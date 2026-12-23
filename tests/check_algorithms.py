@@ -42,6 +42,9 @@ def display_program(model, rows, stride):
     for number in (100, 105, 115):
         for address, value in values.items():
             lines[number] = lines[number].replace(f"PEEK({address})", str(value))
+    # The LCD projection has no DVI controller. Keep the game's stride update.
+    lines[115] = lines[115].replace("WIDTH 40", "YO%=40")
+    lines[15100] = lines[15100].replace("WIDTH 80:", "")
     lines[95] += ":ZZ%=0"
     return lines
 
@@ -209,7 +212,7 @@ class BasicAlgorithmTests(unittest.TestCase):
                       ((32, 8), (32, 16), (32, 24), (64, 8), (64, 16), (64, 24)), 1)]
         for model, rows, stride, options in (
             (51, 8, 40, 0), (167, 8, 40, 0), (171, 16, 40, 2),
-            (51, 25, 40, 3), (171, 25, 40, 3), (51, 25, 80, 6), (171, 25, 80, 6),
+            (51, 25, 40, 6), (171, 25, 40, 6), (51, 25, 80, 6), (171, 25, 80, 6),
         ):
             with self.subTest(model=model, rows=rows, stride=stride), TemporaryDirectory() as folder:
                 listing = Path(folder) / "menu.DO"

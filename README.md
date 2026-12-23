@@ -33,8 +33,9 @@ After pressing Space on the title screen, choose a size by number, then select t
 | --- | --- |
 | Model 100/102 LCD | 32×8 automatically |
 | Tandy 200 LCD | 1. 32×8, 2. 32×16 |
-| DVI 40 columns | 1. 32×8, 2. 32×16, 3. 32×24 |
-| DVI 80 columns | 1. 32×8, 2. 32×16, 3. 32×24, 4. 64×8, 5. 64×16, 6. 64×24 |
+| DVI | 1. 32×8, 2. 32×16, 3. 32×24, 4. 64×8, 5. 64×16, 6. 64×24 |
+
+On the DVI, setup always uses 40 columns, even if you launch the game in 80-column mode. Choices 1–3 keep 40 columns. Choices 4–6 switch to 80 columns after you choose the difficulty or enter a valid mine count. Playing again or quitting restores 40 columns.
 
 ## Controls
 

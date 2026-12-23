@@ -37,7 +37,7 @@ Line 120 sets the default size and origin. Lines 31500–31550 select a size on 
 - **Type:** Integer
 - **Purpose:** Y Offset - number of columns per row (screen width)
 - **Values:** `40` (40-column mode) or `80` (80-column mode)
-- **Set in:** Lines 100, 115
+- **Set in:** Line 100 initializes 40 columns. Line 15100 switches to 80 for a 64-tile-wide board.
 - **Used in:** PRINT @ position calculations. Board tiles use `Y%*YO%+X%+BO%`. The left pane uses columns 0–7.
 
 ## Cursor Position
@@ -245,9 +245,8 @@ The board holds pending work in bit 6 of each tile. The summary bytes in `NB%` l
 - **Values:**
   - `0` = Model 100/102 internal LCD, skip size selection
   - `2` = Tandy 200 internal LCD
-  - `3` = 40-column DVI
-  - `6` = 80-column DVI
-- **Set in:** Lines 100–115
+  - `6` = DVI at either starting width
+- **Set in:** Lines 100–105
 - **Size selection:** A nonzero value gives the number of menu entries. Line 31550 calculates both the displayed and selected dimensions. Keys 1–3 select 32 columns and keys 4–6 select 64 columns. Each group offers heights of 8, 16 and 24 in order.
 - **Used in:** Lines 3010 and 21010 restrict LCD corruption checks to the 40×8 internal display. All devices use the same Help drawing and restoration routines.
 

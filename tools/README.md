@@ -75,7 +75,7 @@ python3 -B tests/benchmark_platforms.py "$work/rom-matrix" "$roms" "$dvi" \
   "$work/TSWEEP.BA" > "$work/platform.csv"
 ```
 
-The probe boots each ROM, selects the display through BASIC, rebases the program links and runs the game. It reads LCD RAM or the DVI controller text buffer. Each CSV row covers a single model, display and size. A complete run exits successfully with 31 data rows. See [Step 8](../TextSweeper-Development-Plan.md#step-8-platform-validation) for the timing and memory definitions.
+The probe boots each ROM, selects the display through BASIC, rebases the program links and runs the game. It reads LCD RAM or the DVI controller text buffer. Each CSV row covers one model, starting display and size. A complete run produces 40 data rows. The four LCD cases are joined by six sizes on each of three DVI hosts starting in both widths. The driver checks 40-column setup, the width selected for play, and restoration on replay, declining replay and confirmed F8 exit. See [Step 8](../TextSweeper-Development-Plan.md#step-8-platform-validation) for the timing and memory definitions.
 
 ### Benchmark first-click setup
 

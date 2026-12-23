@@ -240,3 +240,9 @@ Setup starts at Space on the title and ends at the first playable keyboard poll 
 Resident bytes span BASIC program start through the end of arrays after the Hard opening. Every additional 256 tiles cost 256 board bytes and four bitmap bytes. The smallest observed stack gap was 2,665 bytes on the Tandy 200 with an 80-column DVI at 64×24. This measures stack pointer minus array end at one poll. String storage and transient stack growth can consume some of that space.
 
 The 26 paired Model 100 LCD cases matched dev.8 for board, display, timing and resident size. The RAM-ready tokenized file remains 6,790 bytes including the end link.
+
+## Automatic DVI width
+
+In 3.0.0-dev.10, all DVI menus use 40 columns and offer all six sizes. Line 15100 switches to 80 columns for 64-wide fields after difficulty or custom count validation. Replay returns through line 115, while confirmed F8 and declining replay share the exit at line 23500. Cancelling F8 leaves the board width unchanged.
+
+The emulator matrix passed all 40 cases, covering four LCD configurations and all six sizes on three DVI hosts launched in both widths. The 26 paired Model 100 LCD cases matched dev.9 for board and display. The RAM-ready program grew by 37 bytes to 6,827 bytes.

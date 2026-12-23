@@ -172,6 +172,19 @@ fn main() {
             m = title.clone();
         }
         let mark = m.cycles();
+        // MENU leaves BASIC, so the final confirmation has no next INKEY$.
+        if let Some(answer) = line.strip_prefix('>') {
+            assert!(matches!(answer, "y" | "n"));
+            debug::load_ram(&mut m, count, &[1, answer.as_bytes()[0], 0]).unwrap();
+            m.run_cycles(5_000_000);
+            assert_eq!(m.peek_memory(dims + 1), 40);
+            print!("{} 0 0 ", m.cycles() - mark);
+            for b in screen(&m, tandy200) {
+                print!("{b:02x}");
+            }
+            println!();
+            continue;
+        }
         for ch in line.trim_start_matches('@').bytes() {
             if ch == b'!' {
                 key(&mut m, 7, 7);

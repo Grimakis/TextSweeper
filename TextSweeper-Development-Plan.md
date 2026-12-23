@@ -246,3 +246,30 @@ The 26 paired Model 100 LCD cases matched dev.8 for board, display, timing and r
 In 3.0.0-dev.10, all DVI menus use 40 columns and offer all six sizes. Line 15100 switches to 80 columns for 64-wide fields after difficulty or custom count validation. Replay returns through line 115, while confirmed F8 and declining replay share the exit at line 23500. Cancelling F8 leaves the board width unchanged.
 
 The emulator matrix passed all 40 cases, covering four LCD configurations and all six sizes on three DVI hosts launched in both widths. The 26 paired Model 100 LCD cases matched dev.9 for board and display. The RAM-ready program grew by 37 bytes to 6,827 bytes.
+
+## Integrated neighbor bounds and six-bit DATA
+
+3.0.0-dev.13 moves clipping for neighbor queuing into the 8085 routine. It derives the rectangle from the center tile and board dimensions, eliminating BASIC bounds calculations for each expanding blank. BASIC still renders the board, counts flags for chording and protects the first click. The new loader stores three machine-code bytes in four printable characters instead of six. Its decoder costs nine extra bytes, offset by shorter DATA strings.
+
+These are median paired cycle changes against dev.11 for 26 Model 100 LCD openings on 32×8 boards. Resident memory is measured after the first reveal. The two isolated builds show where the gains came from.
+
+| Build | Tokenized bytes | Resident bytes | Title startup | Reveal | Whole first click |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| dev.11 | 6,881 | 8,249 | baseline | baseline | baseline |
+| Integrated bounds only | 6,832 | 8,198 | +0.4% | −12.0% | −8.4% |
+| Six-bit DATA only | 6,475 | 7,853 | −6.2% | ~0% | +0.1% |
+| dev.13 combined | 6,428 | 7,802 | −5.7% | −12.0% | −8.4% |
+
+Board preparation fell 0.1% and first-click setup rose 0.4% in the combined build. Whole first-click savings ranged from 0.2% to 19.5%. Another 96 matched openings across four presets saved a median 9.0% for the whole click and 12.5% for reveal. All 122 openings matched the baseline board and screen and used fewer whole-click cycles.
+
+All 40 platform configurations and 42 F8 replay cases passed in emulation. The intermittent hardware UL error remains unexplained.
+
+## Native tile processing
+
+3.0.0-dev.14 processes direct clicks and queued tiles in the same 8085 routine. The queue selector falls through to the tile processor. A blank glyph requests expansion on the next call. BASIC prints each glyph, counts flags for chords and handles win and loss screens. This eliminates the per-tile BASIC coordinate calculation, memory reads and writes, mine test, glyph calculation and count update.
+
+The Model 100 ROM benchmark compared the packed dev.13 and dev.14 builds on 32×8 boards. The 26 standard openings matched for board, mine order and screen. Median paired cycle changes were −52.6% for reveal and −35.8% for the whole first click. Whole-click savings ranged from 5.7% to 53.9%. Title startup changed by −0.3%, board preparation by +2.1% and first-click setup by −0.6%. See [individual cycle counts](docs/benchmark-dev13-dev14.csv).
+
+A second pass used 24 clock values per preset, (3673*i+23) modulo 86400 for i=0 through 23. All 96 board and screen pairs matched, with median reductions of 53.1% for reveal and 36.7% for the whole first click. A subsequent click on the nearest covered safe number across the 24 standard preset cases saved a median 6.6% from keyboard poll to keyboard poll, excluding travel.
+
+The tokenized program grew from 6,428 to 6,459 bytes. Resident BASIC memory after opening grew from 7,802 to 7,925 bytes. The extra 123 bytes are independent of board size. Board storage remains one byte per tile plus one bitmap bit per eight tiles. All 40 platform configurations and 42 Model 102 F8 checks passed in emulation.

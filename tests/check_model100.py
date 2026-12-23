@@ -132,15 +132,21 @@ def display_fixtures(run):
 
 
 def quit_fixture(run):
-    opened, quit_prompt, cancelled = run(0, " 1 ", "!", "n")
-    assert b"Quit?" in quit_prompt.screen
+    opened, quit_prompt, cancelled = run(0, " 1 ", "!xy", "r")
+    for label in (b"[R]esume", b"[T]itle", b"[M]enu"):
+        assert label in quit_prompt.screen
+    assert cancelled.board == opened.board
     assert cancelled.screen == opened.screen, "cancelling quit changed the screen"
-    ready, help_screen, cancelled, restored, flagged = run(0, " 1", "h", "!n", "H", "!nf")
+    ready, help_screen, cancelled, restored, flagged = run(0, " 1", "h", "!R", "H", "!rf")
     assert help_screen.screen == cancelled.screen and ready.screen == restored.screen
     assert flagged.char(*START) == FLAG, "flag misplaced after cancelling quit"
 
+    title, ready, resumed = run(0, " 1 !t", " 2", "!r")
+    assert b"TEXT SWEEPER" in title.screen
+    assert ready.remaining == 210 and resumed.screen == ready.screen
 
-def verify_board(snapshot, start, mine_count):
+
+def verify_board(snapshot, start, mine_count, *, clock_reads=1):
     mines = snapshot.mines
     assert len(mines) == mine_count, f"expected {mine_count} unique mines, got {len(mines)}"
     assert not mines & neighbors(*start), f"mine in the first-click exclusion at {start}"
@@ -148,7 +154,7 @@ def verify_board(snapshot, start, mine_count):
         for x in range(WIDTH):
             count = len(mines & neighbors(x, y))
             assert snapshot.field(x, y, 2) == count, f"wrong adjacency at {(x, y)}"
-    assert snapshot.clock_reads == 1, f"read the clock {snapshot.clock_reads} times"
+    assert snapshot.clock_reads == clock_reads, f"read the clock {snapshot.clock_reads} times"
 
 
 def setup_fixtures(run):

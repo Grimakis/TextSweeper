@@ -1,0 +1,35 @@
+name: Publish TextSweeper alpha
+
+on:
+  push:
+    tags:
+      - 'v*-alpha.*'
+
+permissions:
+  contents: write
+
+jobs:
+  prerelease:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify alpha version and files
+        run: |
+          set -euo pipefail
+          version=$(python3 tools/version.py show)
+          test "$GITHUB_REF_NAME" = "v$version"
+          cd "releases/$GITHUB_REF_NAME"
+          sha256sum --check SHA256SUMS
+          grep -aFq "\"$version\"" TSWEEP.DO
+          grep -aFq "\"$version\"" TSWEEP.BA
+      - name: Publish tested files as a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "releases/$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" TSWEEP.BA TSWEEP.DO \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "TextSweeper ${GITHUB_REF_NAME#v}" --notes-file notes.md

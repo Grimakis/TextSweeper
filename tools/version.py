@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = "src/TSWEEP.DO"
 VERSION = re.compile(
-    rb'^1 CLEAR:VE\$="(?P<version>([0-9]+)\.([0-9]+)\.([0-9]+)(?:-dev\.([1-9][0-9]*))?)":CLS\r?$'
+    rb'^1 CLEAR:VE\$="(?P<version>([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(dev|alpha)\.([1-9][0-9]*))?)":CLS\r?$'
 )
 
 
@@ -20,32 +20,33 @@ class Version:
     major: int
     minor: int
     patch: int
-    dev: int = 0
+    stage: str = ""
+    number: int = 0
 
     def __str__(self):
-        suffix = f"-dev.{self.dev}" if self.dev else ""
+        suffix = f"-{self.stage}.{self.number}" if self.stage else ""
         return f"{self.major}.{self.minor}.{self.patch}{suffix}"
 
     def order(self):
-        # A release sorts after every development build of the same patch.
-        return self.major, self.minor, self.patch, self.dev == 0, self.dev
+        rank = ("dev", "alpha", "").index(self.stage)
+        return self.major, self.minor, self.patch, rank, self.number
 
     def next_build(self):
-        if self.dev:
-            return Version(self.major, self.minor, self.patch, self.dev + 1)
-        return Version(self.major, self.minor, self.patch + 1, 1)
+        if self.stage:
+            return Version(self.major, self.minor, self.patch, self.stage, self.number + 1)
+        return Version(self.major, self.minor, self.patch + 1, "dev", 1)
 
 
 def version_match(source):
     match = VERSION.match(source.partition(b"\n")[0])
     if match is None:
-        raise ValueError(f"Expected VE$ in X.Y.Z or X.Y.Z-dev.N format on line 1 of {SOURCE}")
+        raise ValueError(f"Expected VE$ in X.Y.Z, X.Y.Z-dev.N or X.Y.Z-alpha.N format on line 1 of {SOURCE}")
     return match
 
 
 def version_of(source):
-    _, major, minor, patch, dev = version_match(source).groups()
-    return Version(int(major), int(minor), int(patch), int(dev or 0))
+    _, major, minor, patch, stage, number = version_match(source).groups()
+    return Version(int(major), int(minor), int(patch), (stage or b"").decode(), int(number or 0))
 
 
 def git_source(revision):

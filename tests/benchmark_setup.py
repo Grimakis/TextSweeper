@@ -12,7 +12,7 @@ from check_model100 import START, move, parse_snapshots, verify_board
 CLOCKS = (0, 1, 3599, 3600, 45296, 86399)
 
 
-def measure(runner, rom, listing, seconds, selection):
+def measure_opening(runner, rom, listing, seconds, selection):
     # The first-reveal handler branches past setup if the mines already exist.
     match = re.search(r"(?im)^(\d+)\s+[^\n]*?\bIF\s*M\s*=\s*1\s*THEN\s*(\d+)",
                       listing.read_text())
@@ -28,7 +28,12 @@ def measure(runner, rom, listing, seconds, selection):
     title, ready, snapshot = parse_snapshots(result.stdout)
     timing, mine_order = result.stderr.splitlines()
     startup, setup, reveal = map(int, timing.split())
-    return snapshot, bytes.fromhex(mine_order), (startup, ready.cycles - title.cycles, setup, reveal)
+    phases = (startup, ready.cycles - title.cycles, setup, reveal)
+    return snapshot, bytes.fromhex(mine_order), phases, snapshot.cycles - ready.cycles
+
+
+def measure(runner, rom, listing, seconds, selection):
+    return measure_opening(runner, rom, listing, seconds, selection)[:3]
 
 
 def measure_loss(runner, rom, listing, seconds, selection, opened):

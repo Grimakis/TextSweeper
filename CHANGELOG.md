@@ -2,18 +2,15 @@
 
 All notable changes to TextSweeper will be documented in this file.
 
-## Unreleased
+## 3.0.0-alpha.1
 
-- Pack each tile and mine-list entry into one byte and use the board itself for mine eligibility.
+- Play on a 32×8 board on the Model 100/102 LCD, up to 32×16 on the Tandy 200 LCD, or up to 64×24 on DVI.
+- Mine placement and blank-square reveals are faster. DVI switches to 80 columns only for wide boards.
+- Press **F8** to resume, return to the title, or exit to MENU.
 
-- Pack machine code in printable BASIC strings and decode and relocate it in 8085 code.
-- Record mines in the board and mine list within the 8085 selector to speed up first-click setup.
-- Count adjacent mines with one 8085 call during first-click setup.
-- Use one clock reading, including the hour, to seed the first reveal.
-- Preserve flags in flood reveals, keep setup messages in the sidebar, and restore digits when redrawing the bottom row.
-- Preserve flood-fill and custom-input branch targets during release packing.
-- Validate hex bytes and ignore assembly comments in the DATA converter.
-- Pin the Model 100 CLI and add ROM regression fixtures for the packed artifacts.
+**Download** `TSWEEP.BA` for direct RAM transfer or `TSWEEP.DO` for ASCII transfer.
+
+**Model 102 + DVI** — An earlier build showed a `UL` error after switching from 32×24 to 64×24. If it recurs, please report the steps and line number.
 
 ## 2.7.5 (2025-12-28)
 

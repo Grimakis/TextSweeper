@@ -2,10 +2,14 @@
 
 import struct
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from check_model100 import START, neighbors, parse_snapshots
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import sixbit
 
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "TSWEEP.DO"
 CHECK_LINE = 60000
@@ -88,12 +92,31 @@ class AlgorithmHarness:
             raise AssertionError("BASIC routine did not reach the fixture assertions")
         return snapshot
 
+    @property
+    def native_reveal(self):
+        return "NB%(5)=XM%" in self.lines.get(52502, "")
+
+    @property
+    def sixbit_loader(self):
+        return self.native_reveal or "XY%(59)" in self.lines.get(56510, "")
+
+    @property
+    def integrated_bounds(self):
+        return self.native_reveal or "NB%(2)=XM%" in self.lines.get(52502, "")
+
     def machine_code(self, line):
-        statement = self.lines[line].split(":", 1)[0]
+        statement = self.lines[line]
+        if statement.startswith('DATA "'):
+            # Colon and comma are valid symbols inside quoted DATA.
+            statement = statement[:statement.index('"', 6)+1]
+        else:
+            statement = statement.split(":", 1)[0]
         if not statement.startswith("DATA "):
             raise ValueError(f"Expected a DATA statement at BASIC line {line}")
         data = statement[5:].strip()
         if data.startswith('"'):
+            if self.sixbit_loader:
+                return sixbit.decode(data[1:-1])
             nibbles = str.maketrans("ABCDEFGHIJKLMNOP", "0123456789ABCDEF")
             return bytearray.fromhex(data[1:-1].translate(nibbles))
         return bytearray(int(token) for token in data.split(","))
@@ -132,6 +155,8 @@ class AlgorithmHarness:
 
     def relocated(self, line, entry):
         parts = 3 if self.wide_ids else 2
+        if line == 52400 and self.native_reveal:
+            parts = 4
         code = bytearray().join(self.machine_code(line+i) for i in range(parts))
         offsets = self.machine_code(line+parts)
         if not offsets or offsets[-1] != 0:

@@ -15,8 +15,8 @@ This document describes all variables used in TextSweeper, their types, purposes
 - **Purpose:** Mine Counter - tracks number of unrevealed non-mine cells remaining
 - **Initial Value:** `BC% - MN%` (total cells minus mines)
 - **Range:** 0 to the number of safe tiles. The sidebar supports four digits
-- **Used in:** Lines 5070, 15100, 17300, 3200
-- **Notes:** Decrements on each reveal; when `MC%=0`, player wins
+- **Used in:** Lines 5005, 5070, 15100, 17300, 3200
+- **Notes:** Line 5005 copies the count into `NB%(0)`. Line 5070 copies it back on exhaustion or loss. A zero count after exhaustion wins the game.
 
 ### `MN%`
 - **Type:** Integer
@@ -62,22 +62,12 @@ Line 120 sets the default size and origin. Lines 31500–31550 select a size on 
 - **Type:** Floating point for `N`, integer for `N%`
 - **Purpose:** Global loop counters.
 
-### `C%`
-- Holds the safe cell's adjacent mine count from 0 to 8 for display at lines 7160–7170.
-
 ### `TX%`, `TY%`
 - Hold temporary coordinates during chord checks, bounds pointers during setup, and the code and parameter addresses for placement and loss.
 
-### `CX%`, `CY%`
-- **Type:** Integer
-- **Purpose:** Coordinates of the current flood-fill tile
-- **Range:** CX%: 0-31, CY%: 0-7
-- **Set in:** Line 5060 (decoded from the tile ID)
-- **Used in:** Lines 5070-8090 for tile revealing
-
 ## Flood fill
 
-The board holds pending work in bit 6 of each tile. The summary bytes in `NB%` locate groups with pending tiles. The 8085 routine returns the largest pending tile ID and clears that tile’s pending bit. BASIC checks for a mine, sets the reveal bit on a safe tile, updates the remaining count and prints the glyph.
+The board holds pending work in bit 6 of each tile. The summary bytes in `NB%` locate groups with pending tiles. The 8085 selects the largest pending ID, clears the pending bit and checks for a mine. For a safe tile it sets the reveal bit, decrements the 16-bit safe count and prepares the glyph and position. BASIC prints the result at line 7160.
 
 ### `FC%`
 - **Type:** Integer
@@ -128,8 +118,8 @@ The board holds pending work in bit 6 of each tile. The summary bytes in `NB%` l
 ### Packed board temporaries
 
 - `BP%` is the current board base address, `BA%` is the tile address, and `ST%` is the byte read from it.
-- `TI%` is the tile ID. `C%` holds the popped tile's count and `CC%` holds the chord target's count.
-- Lines 95 and 15110–15115 initialize the scalars needed by board operations and the quit prompt so creating them later cannot shift BASIC arrays while an address is cached.
+- `CC%` holds the chord target's count.
+- Lines 95 and 15110–15115 initialize the scalars needed by board operations and the replay prompt so creating them later cannot shift BASIC arrays while an address is cached.
 
 ## Arrays
 
@@ -141,17 +131,17 @@ The board holds pending work in bit 6 of each tile. The summary bytes in `NB%` l
 - **First click:** The placement routine skips the protected rows’ excluded columns when mapping ranks. Bit 64 is reserved for pending reveals.
 - **Display:** Covered, flagged, blank, and numbered characters are derived from the byte.
 
-### `NB%(NI%+141)`
+### `NB%(NI%+192)`
 
-- Element 0 holds the next tile ID or −1 when empty. Element 1 is the board base and elements 2 and 3 hold clipped X and Y bounds.
-- The low byte of element 4 holds the board width. Its high byte holds the bitmap length in bytes, one per 64 tiles. The bitmap starts at element 5 and ends at element `NI%-1`. Bit `i` tracks tile IDs `8*i` through `8*i+7`, least significant bit first within each byte.
-- Element `NI%` starts the 253-byte 8085 routine, followed by 31 relocation bytes. Line 52410 sets `NI%=5+BC%\128` because each 16-bit bitmap word represents 128 tiles. The supported sizes are exact multiples of 128.
-- At line 5000 BASIC checks the board address once per action. When it changes, BASIC relocates the routine and caches its entry in `NA%` and its parameter address in `NP%`. The arrays move together when BASIC allocates scalars.
-- With A=1 the routine marks eligible neighbors before selecting a tile. With A=0 it selects from existing pending work. Both calls return −1 when all groups are empty. Line 8160 handles that result. A successful chord uses the same expansion path as a blank reveal.
+- Word 0 holds the remaining safe count during a reveal. Word 1 returns 0 for an exhausted queue, 1 for a mine, 32 for a blank or 49–56 for a number. Word 2 is valid only for a printable glyph. It holds the absolute PRINT position. Both supported display strides equal five quarters of the board width, so the position is `ID + (ID AND NOT XM%)/4 + 8`. Changing the eight-column margin or stride ratio requires updating the assembly.
+- Word 3 holds the current ID or −1 when empty. Words 4–6 hold the board base, column mask and bottom row's first ID. Word 7 packs the width and bitmap byte count into its low and high bytes.
+- The bitmap starts at word 8. Bit `i` tracks IDs `8*i` through `8*i+7`. Line 52410 sets `NI%=8+BC%\128`. Word `NI%` begins 349 bytes of code including padding, then 37 relocation bytes.
+- Line 5000 refreshes the entry `NA%` and parameter pointer `NP%=VARPTR(NB%(3))` when the board moves. The assembly accesses words 0–2 at negative offsets from this pointer.
+- A=0 processes a direct click. A=32 expands the current blank or chord, then selects and processes pending work. A=49–56 skips expansion and processes the next pending tile. Line 17050 supplies the chord center after BASIC counts flags.
 
-### `XY%(55)`
+### `XY%(60)`
 - **Type:** Integer Array
-- **Size:** 56 elements
+- **Size:** 61 elements
 - **Declared:** Line 56510
 - **Purpose:** Parameters and 8085 code for calculating tile bounds, relocating jumps and decoding strings
 - **Layout:**
@@ -160,8 +150,8 @@ The board holds pending work in bit 6 of each tile. The summary bytes in `NB%` l
   - `XY%(1)` / bytes 2-3: X lower/upper bounds (output)
   - `XY%(2)` / bytes 4-5: Y lower/upper bounds (output)
   - `XY%(3)` through `XY%(21)` hold the 38-byte bounds routine. Line 52501 patches its two clipping constants at byte offsets 15 and 31 from the code start.
-  - `XY%(22)` through `XY%(37)` hold the 32-byte relocator. Element 37 holds its loop destination.
-  - `XY%(38)` through `XY%(55)` hold the 35-byte decoder and one padding byte. Element 43 holds the output address and element 54 holds the loop destination.
+  - `XY%(22)` through `XY%(38)` hold the 34-byte relocator. Element 38 holds its loop destination.
+  - `XY%(39)` through `XY%(60)` hold the 44-byte six-bit decoder. Element 44 holds the output address. Elements 58 and 60 hold the byte and group loop destinations. Line 56510 reserves NI% before patching those jumps so defining it later cannot move the decoder during loading.
 
 ### `TS%(146)`
 - The 294-byte payload contains six parameter words, 243 bytes of code starting at element 6 and 39 relocation bytes. Element 7 is the address operand of the initial LXI instruction. BASIC refreshes it with the address of element 0 before placement and loss.
@@ -222,7 +212,7 @@ The board holds pending work in bit 6 of each tile. The summary bytes in `NB%` l
 
 ### `LS$` and `RR%(32)`
 - Lines 18000–18040 use one 32-character string for all rows. `TY%` sets the first row to restore, either 0 for Help or 7 for bottom-row repair.
-- `RR%(0)` points to the packed row. `RR%(1)` points to the string descriptor. The [row formatter](../assembly_subroutines/BOARD_ROW.8085.ASM) starts at element 2 and occupies 50 bytes followed by 11 relocation bytes and one padding byte.
+- `RR%(0)` points to the packed row. `RR%(1)` points to the string descriptor. The [row formatter](../assembly_subroutines/BOARD_ROW.8085.ASM) starts at element 2 and occupies 50 bytes followed by one padding byte and 11 relocation bytes.
 - BASIC prints the formatted string at column 8. The formatter reads only the requested row and never writes screen memory.
 
 ### `A$`
@@ -235,7 +225,7 @@ The board holds pending work in bit 6 of each tile. The summary bytes in `NB%` l
 - **Purpose:** Yes/No response flag
 - **Values:** `1` = Yes, `0` = No
 - **Set in:** Lines 20020, 20030
-- **Used in:** Lines 12270, 23000
+- **Used in:** Line 12270 for replay. F8 reads R, T or M directly at line 23002.
 
 ## Hardware Detection
 

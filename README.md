@@ -7,7 +7,7 @@ An implementation of Minesweeper for the TRS-80 Model 100 in BASIC with 8085 ass
 
 ## Overview
 
-TextSweeper brings the classic Minesweeper game to the TRS-80 Model 100 and compatible computers. The development build supports minefields from 32×8 to 64×24, depending on the display.
+TextSweeper brings the classic Minesweeper game to the TRS-80 Model 100 and compatible computers. The 3.0.0 alpha supports minefields from 32×8 to 64×24, depending on the display.
 
 ## Features
 
@@ -39,7 +39,7 @@ On the DVI, setup always uses 40 columns, even if you launch the game in 80-colu
 
 ## Controls
 
-In the development build, the left eight columns hold game status and prompts. The board starts in column 9. Press H to display controls over this area and H again to restore your game.
+In the 3.0.0 alpha, the left eight columns hold game status and prompts. The board starts in column 9. Press H to display controls over this area and H again to restore your game.
 
 | Key | Action |
 | --- | ------ |
@@ -47,7 +47,7 @@ In the development build, the left eight columns hold game status and prompts. T
 | **F** | Set or unset flag on a tile |
 | **Spacebar** / **Enter** | Reveal a tile, or chord reveal adjacent tiles |
 | **H** | Toggle Help on all displays |
-| **F8** | Exit to MENU |
+| **F8** | Press **R** to resume, **T** to return to the title, or **M** to exit to the system menu |
 
 ## Difficulty Options
 
@@ -90,7 +90,7 @@ Performance-critical routines written in 8085 assembly:
 - **`.github/workflows/release.yml`** - Release workflow that packages and attaches artifacts to GitHub Releases
 
 ### Build & Release
-- Release artifacts are built via the shared GitHub release workflow on `v*` tags.
+- Stable tags use the shared build workflow. Alpha tags publish the tested files and notes from `releases/<tag>/` as GitHub prereleases.
 - The workflow attaches the `dist/` artifacts to the GitHub Release. The [development tools guide](tools/README.md) covers local builds and Model 100 regression tests.
 
 ## Installation
@@ -130,7 +130,7 @@ See [CHANGELOG.md](CHANGELOG.md) for detailed version history.
 
 **Latest published release** · 2.7.5 (December 2025)
 
-The title screen shows the version of the build you are running. The development version is set in [the BASIC source](src/TSWEEP.DO).
+The title screen shows the version of the build you are running. The build version is set in [the BASIC source](src/TSWEEP.DO).
 
 ## License
 

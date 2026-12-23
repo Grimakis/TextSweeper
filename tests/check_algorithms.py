@@ -9,7 +9,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from algorithm_harness import SOURCE, AlgorithmHarness
+from algorithm_harness import SOURCE, AlgorithmHarness, sixbit
 from check_model100 import CELLS, FLAG, HEIGHT, WIDTH, move, neighbors, parse_snapshots
 
 TILES = tuple((x, y) for y in range(HEIGHT) for x in range(WIDTH))
@@ -330,11 +330,13 @@ class BasicAlgorithmTests(unittest.TestCase):
     def run_reveal(self, mines, start, *, flags=(), revealed=(), checks=()):
         if uses_bitmap():
             empty = "(NB%(5) OR NB%(6))=0" if HARNESS.wide_ids else "(NB%(4) OR NB%(5))=0"
+            if HARNESS.native_reveal:
+                empty = "(NB%(8) OR NB%(9))=0"
             checks = tuple(empty if check == "W%=0" else check
                            for check in checks)
         return HARNESS.basic(
             [*([(55100, 55100)] if 52400 in HARNESS.lines else []),
-             (3200, 3200), (5000, 8160), (12000, 12020 if HARNESS.floyd else 12000), (17000, 17050), *loader_sections(),
+             (3200, 3200), (5000, 8010 if HARNESS.native_reveal else 8160), (12000, 12020 if HARNESS.floyd else 12000), (17000, 17050), *loader_sections(),
              *([(15110, 15120)] if HARNESS.packed_board else [])],
             5000,
             setup=board_setup(mines, start=start, flags=flags, revealed=revealed),
@@ -528,12 +530,17 @@ class BasicAlgorithmTests(unittest.TestCase):
         ready_screen = bytes.fromhex(ready[1])
         self.assertEqual(int(ready_screen[200:208]), cells-expected)
         self.assertEqual(ready_screen[208], 239)
-        self.assertEqual(bytes.fromhex(ready[3])[10:10+bitmap_bytes], bytes(bitmap_bytes))
+        start_bitmap = 16 if HARNESS.native_reveal else 10
+        self.assertEqual(bytes.fromhex(ready[3])[start_bitmap:start_bitmap+bitmap_bytes], bytes(bitmap_bytes))
         self.assertEqual(opened[2:], restored[2:])
         board = bytes.fromhex(restored[2])
         nb = bytes.fromhex(restored[3])
         self.assertEqual(len(board), cells)
-        self.assertEqual(len(nb), 10 + bitmap_bytes + 284)
+        if HARNESS.native_reveal:
+            self.assertEqual(nb[2:4], bytes(2))
+            nb = nb[6:]
+        routine_bytes = 386 if HARNESS.native_reveal else (282 if HARNESS.integrated_bounds else 284)
+        self.assertEqual(len(nb), 10 + bitmap_bytes + routine_bytes)
         self.assertEqual(nb[8:10], bytes((width, bitmap_bytes)))
         self.assertEqual(nb[10:10+bitmap_bytes], bytes(bitmap_bytes))
         self.assertEqual(nb[:2], b"\xff\xff")
@@ -561,6 +568,8 @@ class BasicAlgorithmTests(unittest.TestCase):
         self.assertEqual({i for i, tile in enumerate(board) if tile & 128}, seen)
         screen = bytes.fromhex(restored[1])
         remaining = cells - len(seen) - expected
+        if HARNESS.native_reveal:
+            self.assertEqual(int.from_bytes(bytes.fromhex(restored[3])[:2], "little"), remaining)
         if not remaining:
             # A sparse board can be solved by the opening flood alone.
             self.assertIn(b"WIN!", screen)
@@ -585,7 +594,7 @@ class BasicAlgorithmTests(unittest.TestCase):
                    "DIM S%(767):TX%=0:TS%(1)=255:TS%(2)=1470:TS%(3)=2:TS%(4)=2",
                    "XY%(0)=23*256+63:CALL VARPTR(XY%(3)),0,VARPTR(XY%(0))"),
             exits={4046: "CALL TX%,0,255:CALL TX%,0,255:TS%(1)=1531:CALL TX%,0,1531"},
-            checks=("XY%(1)=63*256+62", "XY%(2)=23*256+22", "NB%(4)=24*256+64",
+            checks=("XY%(1)=63*256+62", "XY%(2)=23*256+22", f"NB%({7 if HARNESS.native_reveal else 4})=24*256+64",
                     "TS%(1)=1532", "PEEK(TS%(0)+255)=17", "PEEK(TS%(0)+256)=17",
                     "PEEK(TS%(0)+1533)=17", "PEEK(TS%(0)+1534)=1"),
         )
@@ -645,6 +654,57 @@ class BasicAlgorithmTests(unittest.TestCase):
 
 
 class AssemblyAlgorithmTests(unittest.TestCase):
+    def queue_step(self, code, entry, params, board, header, state, expand, selected, width):
+        # The caller models selection. Check the additional native outputs here.
+        prefix = b""
+        mode = int(expand)
+        if HARNESS.native_reveal:
+            prefix = struct.pack("<3H", 256, 56, 0)
+            mode = 32 if expand else 49
+        start = params - len(prefix)
+        ram, _ = HARNESS.assembly(
+            code, entry=entry, accumulator=mode, hl=params,
+            memory=((start-1, b"\x5a" + prefix + header + b"\xa5"),
+                    (board-1, b"\x5a" + state + b"\xa5"),
+                    (ALTLCD, b"\xcc" * LCD_BYTES)),
+        )
+        if HARNESS.native_reveal:
+            result = (256, 0, 0)
+            if selected >= 0:
+                y, x = divmod(selected, width)
+                count = state[selected] & 15
+                result = (255, 48 + count if count else 32, y*(width*5//4)+x+8)
+            self.assertEqual(ram[start-1:params], b"\x5a" + struct.pack("<3H", *result))
+        else:
+            self.assertEqual(ram[start-1], 0x5a)
+        self.assertEqual(ram[ALTLCD:ALTLCD + LCD_BYTES], b"\xcc" * LCD_BYTES)
+        return ram
+
+    def test_native_reveal_direct(self):
+        if not HARNESS.native_reveal:
+            self.skipTest("Requires native tile processing")
+        entry, plane = 0xa0f0, 0xb2fa
+        code = HARNESS.relocated(52400, entry)
+        for tile in (0, 255, 256, 1535):
+            for value in (0, 1, 8, 16, 25):
+                with self.subTest(tile=tile, value=value):
+                    header = struct.pack("<5H", tile, plane, 63, 1472, 64+24*256)
+                    before = struct.pack("<3H", 256, 56, 123) + header
+                    ram, _ = HARNESS.assembly(
+                        code, entry=entry, accumulator=0, hl=BUFFER+6,
+                        memory=((BUFFER-1, b"\x5a"+before+b"\xa5"),
+                                (plane+tile-1, bytes((90, value, 165)))),
+                    )
+                    if value & 16:
+                        result = (256, 1, 123)
+                    else:
+                        y, x = divmod(tile, 64)
+                        result = (255, 48+value if value else 32, y*80+x+8)
+                        value |= 128
+                    after = struct.pack("<3H", *result) + header
+                    self.assertEqual(ram[BUFFER-1:BUFFER+len(after)+1], b"\x5a"+after+b"\xa5")
+                    self.assertEqual(ram[plane+tile-1:plane+tile+2], bytes((90, value, 165)))
+
     def test_group_bitmap_and_pending_tiles(self):
         if not uses_bitmap():
             self.skipTest("Requires bitmap traversal")
@@ -674,15 +734,17 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                 expected[selected] &= ~64
             if HARNESS.wide_ids:
                 bounds += bytes((WIDTH, CELLS // 64))
-            params = struct.pack("<hH", -1, board) + bounds + summary(state)
-            ram, _ = HARNESS.assembly(
-                code, entry=entry, accumulator=int(center is not None), hl=BUFFER,
-                memory=((BUFFER - 1, b"\x5a" + params + b"\xa5"),
-                        (board - 1, b"\x5a" + state + b"\xa5"),
-                        (ALTLCD, b"\xcc" * LCD_BYTES)),
-            )
+            current = -1
+            if HARNESS.integrated_bounds:
+                current = y * WIDTH + x if center else -1
+                bounds = struct.pack("<HHBB", WIDTH-1, CELLS-WIDTH, WIDTH, CELLS//64)
+            params = struct.pack("<hH", current, board) + bounds + summary(state)
+            ram = self.queue_step(code, entry, BUFFER, board, params, state,
+                                  center is not None, selected, WIDTH)
+            if HARNESS.native_reveal and selected >= 0:
+                expected[selected] |= 128
             output = struct.pack("<hH", selected, board) + bounds + summary(expected)
-            self.assertEqual(ram[BUFFER - 1:BUFFER + len(output) + 1], b"\x5a" + output + b"\xa5")
+            self.assertEqual(ram[BUFFER:BUFFER + len(output) + 1], output + b"\xa5")
             self.assertEqual(ram[board - 1:board + CELLS + 1], b"\x5a" + expected + b"\xa5")
             self.assertEqual(ram[ALTLCD:ALTLCD + LCD_BYTES], b"\xcc" * LCD_BYTES)
             return expected
@@ -749,11 +811,21 @@ class AssemblyAlgorithmTests(unittest.TestCase):
         code = HARNESS.machine_code(56500)
         source, destination = 0xb2f0, 0xb5f0
         struct.pack_into("<H", code, 10, destination)
-        struct.pack_into("<H", code, 32, CODE + 12)
-        for values in (b"", bytes(range(127)), bytes(range(127, 254)), b"\xfe\xff"):
+        if HARNESS.sixbit_loader:
+            struct.pack_into("<H", code, 38, CODE + 19)
+            struct.pack_into("<H", code, 42, CODE + 12)
+        else:
+            struct.pack_into("<H", code, 32, CODE + 12)
+        cases = [b"", b"\x80", b"\xfe\xff", bytes(range(127)), bytes(range(127, 254))]
+        if HARNESS.sixbit_loader:
+            cases.extend(bytes(range(n)) for n in (3, 4, 5, 189, 190, 191))
+        for values in cases:
             with self.subTest(length=len(values)):
-                encoded = bytes(ord("A") + nibble for value in values
-                                for nibble in (value >> 4, value & 15))
+                if HARNESS.sixbit_loader:
+                    encoded = sixbit.encode(values).encode("ascii")
+                else:
+                    encoded = bytes(ord("A") + nibble for value in values
+                                    for nibble in (value >> 4, value & 15))
                 descriptor = struct.pack("<BH", len(encoded), source)
                 ram, _ = HARNESS.assembly(
                     code, hl=BUFFER,
@@ -769,18 +841,19 @@ class AssemblyAlgorithmTests(unittest.TestCase):
         if 52500 not in HARNESS.lines:
             self.skipTest("This source revision relocates jumps in BASIC")
         code = HARNESS.machine_code(52500)
-        struct.pack_into("<H", code, 30, CODE + 6)
+        loop = 8 if HARNESS.native_reveal else 6
+        struct.pack_into("<H", code, 24 + loop, CODE + loop)
         base = 0xb0f0
         for pairs in ((), ((15, 30), (29, 2), (35, 0))):
             with self.subTest(pairs=pairs):
-                original = bytearray(b"\xcc" * 40)
+                original = bytearray(b"\xcc" * (349 if HARNESS.native_reveal else 40))
                 expected = original.copy()
                 for operand, target in pairs:
                     struct.pack_into("<H", original, operand, target)
                     struct.pack_into("<H", expected, operand, base + target)
                 table = bytes(offset for pair in pairs for offset in pair) + b"\x00"
                 ram, _ = HARNESS.assembly(
-                    code, accumulator=len(original), hl=base,
+                    code, accumulator=174 if HARNESS.native_reveal else len(original), hl=base,
                     memory=((base - 1, b"\x5a" + original + table + b"\xa5"),),
                 )
                 self.assertEqual(ram[base - 1 : base + len(original) + len(table) + 1],
@@ -908,19 +981,25 @@ class AssemblyAlgorithmTests(unittest.TestCase):
                         bits = sum(1 << group for group in {i // 8 for i in ids})
                         return bits.to_bytes(cells // 64, "little")
 
+                    if HARNESS.integrated_bounds:
+                        limits = struct.pack("<HH", width-1, cells-width)
                     header = struct.pack("<H", plane) + limits + bytes((width, cells // 64))
+                    revealed = set()
                     for expand in (1, 0, 0):
-                        before = struct.pack("<h", -1) + header + bitmap(pending)
-                        ram, _ = HARNESS.assembly(queue, entry=entry, accumulator=expand, hl=params,
-                            memory=((params-1, b"\x5a" + before + b"\xa5"),
-                                    (plane-1, b"\x5a" + initial + b"\xa5")))
+                        current = tile if expand and HARNESS.integrated_bounds else -1
+                        before = struct.pack("<h", current) + header + bitmap(pending)
                         if expand:
                             pending |= footprint(tile) - flags
                         selected = max(pending)
+                        ram = self.queue_step(queue, entry, params, plane, before, initial,
+                                              expand, selected, width)
                         pending.remove(selected)
                         after = struct.pack("<h", selected) + header + bitmap(pending)
-                        initial = bytes(64*(i in pending) + 32*(i in flags) for i in range(cells))
-                        self.assertEqual(ram[params-1:params+len(after)+1], b"\x5a"+after+b"\xa5")
+                        if HARNESS.native_reveal:
+                            revealed.add(selected)
+                        initial = bytes(64*(i in pending) + 32*(i in flags) + 128*(i in revealed)
+                                        for i in range(cells))
+                        self.assertEqual(ram[params:params+len(after)+1], after+b"\xa5")
                         self.assertEqual(ram[plane-1:plane+cells+1], b"\x5a"+initial+b"\xa5")
 
                     # Force a long scan including the first and last cells.
@@ -1083,7 +1162,8 @@ class AssemblyAlgorithmTests(unittest.TestCase):
             self.skipTest("Requires board row formatter")
         entry = 0xa0f0
         data = HARNESS.machine_code(52450)
-        code, offsets = data[:50], data[50:]
+        end = 51 if HARNESS.native_reveal else 50
+        code, offsets = data[:end], data[end:]
         self.assertEqual(offsets[-1], 0)
         for operand, target in zip(offsets[:-1:2], offsets[1:-1:2], strict=True):
             self.assertEqual(struct.unpack_from("<H", code, operand)[0], target)

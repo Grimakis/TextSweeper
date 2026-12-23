@@ -92,8 +92,8 @@ def check(send, model, mode, choices, size):
     assert b'Controls' in overlay and overlay[8*stride:] == flagged[8*stride:]
     help_off, _, _, restored, data = send('h')
     assert restored == flagged
-    assert b'Quit?' in send('!')[3]
-    assert send('n')[3] == flagged
+    assert b'[R]esume' in send('!')[3]
+    assert send('r')[3] == flagged
     verify(send('f')[4], opened, flags - {pos})
     assert send('f')[4] == data
     _, _, _, screen, board = send(travel(pos, target)+'|')
@@ -132,10 +132,29 @@ def check(send, model, mode, choices, size):
     counts = [len(nearby(i) & mines) for i in range(cells)]
     verify(board, flood({cells-1}, set()), set())
     display(screen, board)
+    title = send('!T')[3]
+    assert b'TEXT SWEEPER' in title
     if mode:
-        assert b'Quit?' in send('!')[3]
-        assert len(send('>y')[3]) == 40 * 25
+        assert len(title) == 40 * 25
+    assert b'[M]enu' in send(' '+pick+'3!')[3]
+    assert len(send('>m')[3]) == (1000 if mode else len(title))
     return model, mode or 'LCD', f'{w}x{h}', setup, opening, len(opened), help_on, help_off, resident, gap, dense
+
+
+def check_title_resize(send):
+    # Reuse one running BASIC session, including the loader and F8 trap.
+    send('@')
+    for size in (3, 6, 3, 6):
+        width = 32 if size == 3 else 64
+        stride = 40 if size == 3 else 80
+        menu = send(' ' + str(size))[3]
+        assert len(menu) == 40 * 25 and b'Select Difficulty' in menu
+        _, _, _, screen, board = send('2')
+        assert len(screen) == stride * 25 and board == bytes(width * 24)
+        board = send(' ')[4]
+        assert sum(bool(v & 16) for v in board) == 46 * (width * 24 // 256)
+        title = send('!t')[3]
+        assert len(title) == 40 * 25 and b'TEXT SWEEPER' in title
 
 
 def run(pair):
@@ -160,6 +179,8 @@ def run(pair):
                 results.append(check(send, model, mode, choices, size))
             except Exception as exc:
                 raise RuntimeError((model, mode, size)) from exc
+        if mode:
+            check_title_resize(send)
         return results
 
 

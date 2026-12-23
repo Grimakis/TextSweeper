@@ -42,5 +42,6 @@ store:
 tile_branch:
     JNZ tile
     RET
+    NOP                 ; Relocation tables start at odd offsets
     DB revealed_branch+1,revealed,covered_branch+1,store,flag_branch+1,store
     DB number_branch+1,store,tile_branch+1,tile,0

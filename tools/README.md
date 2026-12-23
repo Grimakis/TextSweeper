@@ -4,33 +4,46 @@ Tools for packing and tokenizing BASIC code for TRS-80 Model 100/102 and Tandy 2
 
 ## Version commits and test builds
 
-Set up the version check once per checkout with `git config --local core.hooksPath .githooks`. Run `python3 tools/version.py bump` before each commit, including test-only and documentation commits. After a stable version such as `2.7.8`, the first bump sets `2.7.9-dev.1` in `src/TSWEEP.DO`. Later commits advance only the development number. Repeating the command before committing keeps the same version. Stage the `VE$` edit with the other changes. The hook checks the staged value against `HEAD`.
+Set up the version check once per checkout with `git config --local core.hooksPath .githooks`. Run `python3 tools/version.py bump` before each commit, including test-only and documentation commits. After a stable version such as `2.7.8`, the first bump sets `2.7.9-dev.1` in `src/TSWEEP.DO`. Later bumps advance the number within the current prerelease stage. Repeating the command before committing keeps the same version. Stage the `VE$` edit with the other changes. The hook checks the staged value against `HEAD`.
 
-To target a new minor or major version, set `VE$` to a higher development version such as `3.0.0-dev.1`. For a release, remove the `-dev.N` suffix explicitly and commit that change. Reserve `v*` tags for publishing releases.
+To target a new minor or major version, set `VE$` to a higher development version such as `3.0.0-dev.1`. To start alpha testing, change the suffix to `-alpha.1`. The version check orders dev builds before alpha builds and alpha builds before the stable release. For a stable release, remove the prerelease suffix explicitly and commit that change. Reserve `v*` tags for publishing releases.
 
 Run `python3 tools/version.py show` to read the working version. Both build formats use that value on the title screen. For a test build of the next commit, bump before packing. Repeat builds of the same commit keep its version. Publishing still requires a release tag.
 
 ## Build the release artifacts locally
 
-The release workflow uses `@m100/cli@0.15.0`. Run the same build steps from the repository root with a Node.js 20 installation. The tokenized Model 100 artifact uses base address `8001`.
+The alpha files use a local build of `@m100/cli@0.16.0` with variable minification enabled. Alpha tags publish the tested files under `releases/<tag>/` after checking the source version and checksums. The stable build uses the shared workflow. Run the same build steps from the repository root with a Node.js 20 installation. The tokenized Model 100 artifact uses base address `8001`.
 
 ```sh
 work=$(mktemp -d)
-m100() { npm exec --yes --package="@m100/cli@${TEXTSWEEPER_CLI_VERSION:-0.15.0}" -- m100 "$@"; }
+m100() {
+  if [ -n "${TEXTSWEEPER_LOCAL_CLI:-}" ]; then
+    node "$TEXTSWEEPER_LOCAL_CLI" "$@"
+  else
+    npm exec --yes --package="@m100/cli@${TEXTSWEEPER_CLI_VERSION:-0.16.0}" -- m100 "$@"
+  fi
+}
 source_file=src/TSWEEP.DO
 
 m100 lint "$source_file"
 m100 squash "$source_file" --out "$work/squash.DO"
-m100 renumber "$work/squash.DO" --start 1 --increment 1 --out "$work/renumber.DO"
+compact="$work/squash.DO"
+if [ "${TEXTSWEEPER_MINIFY_VARS:-true}" = true ]; then
+  m100 minify-vars "$compact" --out "$work/minified.DO"
+  compact="$work/minified.DO"
+fi
+m100 renumber "$compact" --start 1 --increment 1 --out "$work/renumber.DO"
 m100 pack "$work/renumber.DO" --out "$work/pack.DO"
 m100 renumber "$work/pack.DO" --start 1 --increment 1 --out "$work/TSWEEP.DO"
 m100 lint "$work/TSWEEP.DO"
 m100 tokenize "$work/TSWEEP.DO" --out "$work/TSWEEP.BA" --base 8001
 ```
 
-To reproduce v2.7.5, export `TEXTSWEEPER_CLI_VERSION=0.9.7` and build the source from that tag with the same commands. The published `TSWEEP.DO` and `TSWEEP.BA` match SHA-256 hashes `2b6630837b012276a510dd1f6b527a57ba6c8845b690c279c711143e658b21cd` and `5aa1df2103eab293b31daa5ee362d54872535523b408f61674fe62a3bc52e6e2`, respectively. The reusable workflow is pinned to a commit and currently calls its build action through the upstream `v1` tag. [Published v2.7.5 release](https://github.com/Grimakis/TextSweeper/releases/tag/v2.7.5)
+To use an unpublished local build, run `npm ci && npm run build` in the sibling `VSC-M100-BASIC` repository. Back in TextSweeper, set `export TEXTSWEEPER_LOCAL_CLI=../VSC-M100-BASIC/packages/cli/dist/main.js` before running the commands above.
 
-For direct RAM import in `rust-m100-core`, append the two-byte end-of-program link once to a fresh `.BA` from CLI 0.15.0. The tokenizer writes the last line's terminating byte and leaves out the zero link it points to.
+To reproduce v2.7.5, unset `TEXTSWEEPER_LOCAL_CLI`, export `TEXTSWEEPER_CLI_VERSION=0.9.7 TEXTSWEEPER_MINIFY_VARS=false` and build the source from that tag with the same commands. The published `TSWEEP.DO` and `TSWEEP.BA` match SHA-256 hashes `2b6630837b012276a510dd1f6b527a57ba6c8845b690c279c711143e658b21cd` and `5aa1df2103eab293b31daa5ee362d54872535523b408f61674fe62a3bc52e6e2`, respectively. The stable workflow pins the reusable workflow to a commit. [Published v2.7.5 release](https://github.com/Grimakis/TextSweeper/releases/tag/v2.7.5)
+
+For direct RAM import in `rust-m100-core`, append the two-byte end-of-program link once to a fresh `.BA` from CLI 0.16.0. The tokenizer writes the last line's terminating byte and leaves out the zero link it points to.
 
 ```sh
 printf '\000\000' >> "$work/TSWEEP.BA"
@@ -99,13 +112,15 @@ python3 -B tests/benchmark_adjacency.py "$work/model100-rom" "$rom" \
 
 For Floyd builds this direct-call timing includes the per-draw test driver, selection and counting. Use the setup benchmark for comparisons to older builds with standalone counting.
 
-Assemble [PLACE_MINE](../assembly_subroutines/PLACE_MINE.8085.ASM) at address zero with ASM80 1.11.14 in `I8080` mode. The first 243 bytes match BASIC lines 52000–52002. The next 39 bytes match the relocation table at line 52003. For [QUEUE_NEIGHBORS](../assembly_subroutines/QUEUE_NEIGHBORS.8085.ASM), lines 52400–52402 hold 253 bytes of code and line 52403 holds its 31-byte table. The relocator uses single-byte offsets, limiting each code section to 255 bytes. The board IDs and ranks are 16-bit values.
+Assemble [PLACE_MINE](../assembly_subroutines/PLACE_MINE.8085.ASM) at address zero with ASM80 1.11.14 in `I8080` mode. The first 243 bytes match BASIC lines 52000–52002. The next 39 bytes match the relocation table at line 52003. For [QUEUE_NEIGHBORS](../assembly_subroutines/QUEUE_NEIGHBORS.8085.ASM), lines 52400–52403 hold 349 bytes including padding and line 52404 holds its 37-byte table. The last jump target, `process`, is at offset 255. Keep all relocated targets and operands within offsets 0–255. The straight-line tile processor can extend past that boundary. The board IDs and ranks are 16-bit values.
 
 ### Embed machine code in BASIC
 
-Encode each byte as two letters from `A` through `P`, using its high nibble first. Each letter is `chr(ord("A") + nibble)`, so byte `C9` in hex becomes `MJ`. Put each encoded chunk in a quoted `DATA` string. The [decoder](../assembly_subroutines/DECODE_NIBBLES.8085.ASM) is the 35-byte exception. Line 56500 stores its bytes as decimals so BASIC can load the decoder at startup.
+Run `python3 tools/sixbit.py` with whitespace-separated hex bytes on standard input. Encode each code section and its relocation table separately. Preserve one READ per emitted string and update the call counts if the number of chunks changes. Keep the quoted strings intact, including punctuation and lowercase letters.
 
-Line 56200 passes the string descriptor to the decoder and advances the destination by half the string length. The placement and neighbor routines each carry a table immediately after their instructions. The 32-byte [relocator](../assembly_subroutines/RELOCATE.8085.ASM) at line 52500 reads that table on first click. Each pair gives the offset of a jump operand followed by the offset of its target, relative to the code entry. A zero operand offset ends the table. Keep the offsets at lines 4040 and 12000 for placement and 5000 for neighbors in sync with the code lengths and array sizes.
+Each group stores the top two bits of up to three bytes in one header, followed by each byte’s low six bits. Add 35 to each six-bit value to obtain a printable character from `#` through `b`. A partial group comes first, so the 8085 starts a new group whenever the remaining character count is divisible by four. The [decoder](../assembly_subroutines/DECODE_SIXBIT.8085.ASM) itself uses 44 decimal bytes at line 56500. Line 56510 patches its two loops once, after allocating the loader scalars.
+
+Line 56200 passes the string descriptor to the decoder and advances the destination by `LEN(TM$)*3\4` bytes. Placement, reveal and row formatting each carry a table at an odd offset after their instructions. The 34-byte [relocator](../assembly_subroutines/RELOCATE.8085.ASM) at line 52500 reads the table at byte offset `2*A+1`. Each pair gives the offset of a jump operand followed by the offset of its target, relative to the code entry. A zero operand offset ends the table. Use A=121 for placement (lines 4040 and 12000), 174 for reveal (5000) and 25 for row formatting (18000). Update these values and array sizes if code lengths change.
 
 ## Legacy Python build
 

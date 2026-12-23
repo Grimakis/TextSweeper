@@ -8,6 +8,9 @@ def parse(label):
 
 
 class VersionTests(unittest.TestCase):
+    def test_start_without_clear(self):
+        self.assertEqual(version_of(b'1 VE$="3.0.0-alpha.2":CLS'), parse("3.0.0-alpha.2"))
+
     def test_prerelease_order(self):
         labels = ["3.0.0-dev.14", "3.0.0-alpha.1", "3.0.0-alpha.10", "3.0.0"]
         versions = [parse(label) for label in labels]

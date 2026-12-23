@@ -4,12 +4,25 @@ fn word(m: &Machine, a: u16) -> u16 {
     u16::from_le_bytes([m.peek_memory(a), m.peek_memory(a + 1)])
 }
 
+#[cfg(ml_audit)]
+mod ml_audit;
+fn advance(m: &mut Machine, cycles: u64) {
+    #[cfg(ml_audit)]
+    {
+        let until = m.cycles() + u128::from(cycles);
+        while m.cycles() < until {
+            ml_audit::step(m);
+        }
+    }
+    #[cfg(not(ml_audit))]
+    m.run_cycles(cycles);
+}
 fn key(m: &mut Machine, c: u8, r: u8) {
     let k = MatrixKey::new(c, r).unwrap();
     m.set_key(k, true);
-    m.run_cycles(130000);
+    advance(m, 130000);
     m.set_key(k, false);
-    m.run_cycles(120000);
+    advance(m, 120000);
 }
 
 fn line(m: &mut Machine, s: &str) {
@@ -25,7 +38,7 @@ fn line(m: &mut Machine, s: &str) {
         key(m, c as u8, r as u8);
     }
     key(m, 6, 7);
-    m.run_cycles(900000);
+    advance(m, 900000);
 }
 
 fn screen(m: &Machine, tandy200: bool) -> Vec<u8> {
@@ -48,6 +61,9 @@ fn wait(m: &mut Machine, tandy200: bool) {
     let input = if tandy200 { 0x12f7 } else { 0x12cb };
     let until = m.cycles() + 600_000_000;
     loop {
+        #[cfg(ml_audit)]
+        ml_audit::step(m);
+        #[cfg(not(ml_audit))]
         m.step_instruction().unwrap();
         let pc = m.registers().pc;
         if m.peek_memory(key_count(tandy200)) == 0
@@ -65,7 +81,7 @@ fn wait(m: &mut Machine, tandy200: bool) {
 }
 // Walk BASIC array records from ARYTAB to STREND. S% is a one-dimensional
 // integer array with eight header bytes followed by one byte per tile.
-fn emit(m: &Machine, tandy200: bool, start: u16, cycles: u128) {
+fn read_board(m: &Machine, tandy200: bool) -> Vec<u8> {
     let ptr = if tandy200 { 0xf667 } else { 0xfbb4 };
     let mut a = word(m, ptr);
     let end = word(m, ptr + 2);
@@ -78,6 +94,12 @@ fn emit(m: &Machine, tandy200: bool, start: u16, cycles: u128) {
         }
         a = next;
     }
+    board
+}
+
+fn emit(m: &Machine, tandy200: bool, start: u16, cycles: u128) {
+    let board = read_board(m, tandy200);
+    let end = word(m, if tandy200 { 0xf669 } else { 0xfbb6 });
     print!(
         "{} {} {}",
         cycles,
@@ -174,11 +196,140 @@ fn post_reveal_f8(title: &Machine, start: u16, data: &[u8]) {
     }
 }
 
+// A two-byte gap before the empty BASIC slot. No edits to TSWEEP,
+// ROM pointers, paste contents or game variables.
+fn directory_gap(m: &mut Machine, start: u16, data: &[u8], old: bool) {
+    assert_eq!(word(m, 0xfbae), 39237);
+    assert_eq!(word(m, 0xfbb2), if old { 39236 } else { 39238 });
+    let title = screen(m, false);
+    let send = |m: &mut Machine, keys: &[u8]| {
+        for &ch in keys {
+            debug::load_ram(m, key_count(false), &[1, ch, 0]).unwrap();
+            wait(m, false);
+            check_program(m, start, data);
+        }
+    };
+    // Custom 50 mines, open the centre, reveal tile 18, lose on tile 20.
+    send(m, b" 550\r ddwww dd ");
+    assert!(screen(m, false).windows(5).any(|s| s == b"LOSE!"));
+    if old {
+        assert_eq!(word(m, 0xf99a), 39233);
+        assert_eq!(word(m, 0xf9a5), 39235);
+
+        // Last safe screen position, mine index, board base and X mask.
+        for (i, value) in [26, 20, 40416, 31].into_iter().enumerate() {
+            assert_eq!(word(m, 39932 + 2 * i as u16), value);
+        }
+        debug::load_ram(m, key_count(false), &[1, b'y', 0]).unwrap();
+        let limit = m.cycles() + 10_000_000;
+        while m.registers().pc != 0x227a {
+            m.step_instruction().unwrap();
+            assert!(m.cycles() < limit);
+        }
+        let r = m.registers();
+        assert_eq!(u16::from_be_bytes([r.h, r.l]), 39235);
+        assert_eq!(u16::from_be_bytes([r.b, r.c]), 697);
+        check_program(m, start, data);
+        wait(m, false);
+        assert!(
+            screen(m, false)
+                .windows(15)
+                .any(|s| s == b"?UL Error in 78")
+        );
+        assert_eq!(word(m, 0xfba3), 37175);
+        assert_eq!(word(m, 0xfbb0), 38539);
+        assert_eq!(word(m, 0xfbb2), 38539);
+        let bytes = |a: u16, n: u16| (a..a + n).map(|p| m.peek_memory(p)).collect::<Vec<_>>();
+        assert_eq!(
+            bytes(39231, 12),
+            [0, 0, 0, 0, 75, 153, 20, 0, 224, 157, 31, 0]
+        );
+        assert_eq!(
+            bytes(38539, 23),
+            [
+                3, 71, 0, 13, 11, 128, 2, 77, 0, 0, 0, 2, 80, 0, 0, 0, 2, 75, 0, 0, 0, 2, 66
+            ]
+        );
+        println!("Reproduced alpha.1 UL in 78 from directory gap");
+    } else {
+        assert_eq!(word(m, 39934), 26);
+        assert_eq!(word(m, 39936), 20);
+        send(m, b"y");
+        assert_eq!(screen(m, false), title);
+        assert_eq!(word(m, 0xfbb2), 39238);
+        send(m, b" 1 ");
+        key(m, 7, 7);
+        wait(m, false);
+        send(m, b"t");
+        assert_eq!(screen(m, false), title);
+        assert_eq!(word(m, 0xfbb2), 39238);
+        lcd_replay(m, start, data);
+    }
+}
+
+// Follow the physical Model 102 LCD replay path without resetting the ROM.
+fn lcd_replay(title: &Machine, start: u16, data: &[u8]) {
+    let mut m = title.clone();
+    let vartab = word(title, 0xfbb2);
+    assert!(usize::from(vartab) >= usize::from(start) + data.len());
+    let press = |m: &mut Machine, col, row| {
+        key(m, col, row);
+        wait(m, false);
+        check_program(m, start, data);
+        assert_eq!(word(m, 0xfbb2), vartab, "VARTAB changed during play");
+    };
+    assert!(
+        screen(title, false)
+            .windows(12)
+            .any(|s| s == b"TEXT SWEEPER")
+    );
+    for game in 0..16 {
+        press(&mut m, 6, 0); // Space
+        press(&mut m, 4, game % 4); // Rotate through difficulty keys 1–4
+        press(&mut m, 6, 0);
+        let board = read_board(&m, false);
+        assert_eq!(board.len(), 256);
+        let mine = (0..256usize)
+            .filter(|&i| board[i] & 16 != 0)
+            .min_by_key(|&i| (i % 32).abs_diff(16) + (i / 32).abs_diff(3))
+            .unwrap();
+        let (x, y) = (mine % 32, mine / 32);
+        for _ in 0..x.abs_diff(16) {
+            press(&mut m, 1, if x < 16 { 0 } else { 2 }); // A or D
+        }
+        for _ in 0..y.abs_diff(3) {
+            press(&mut m, if y < 3 { 2 } else { 1 }, 1); // W or S
+        }
+        press(&mut m, 6, 0);
+        let lost = screen(&m, false);
+        assert!(lost.windows(5).any(|s| s == b"LOSE!"));
+        assert!(lost.windows(5).any(|s| s == b"(Y/N)"));
+        press(&mut m, 2, 5); // Y
+        assert_eq!(screen(&m, false), screen(title, false));
+        assert_eq!(m.registers().sp, title.registers().sp);
+        for addr in (0xf95f..0xf962).chain(0xfbae..0xfbb8) {
+            assert_eq!(m.peek_memory(addr), title.peek_memory(addr));
+        }
+        println!("Passed LCD loss and replay {}", game + 1);
+    }
+}
+
 fn main() {
+    run();
+    #[cfg(ml_audit)]
+    ml_audit::report();
+}
+fn run() {
     let args: Vec<_> = env::args().collect();
     let diagnostic = args.get(6).is_some_and(|a| a == "--dev11-f8");
-    let ram_size = if diagnostic {
-        assert_eq!((&*args[1], &*args[2]), ("102", "40"));
+    let replay = args.get(6).is_some_and(|a| a == "--lcd-replay");
+    let control = args.get(9).is_some_and(|a| a == "--alpha1-control");
+    let gap = control || args.get(9).is_some_and(|a| a == "--directory-gap");
+    let ram_size = if diagnostic || replay {
+        assert_eq!(
+            (&*args[1], &*args[2]),
+            ("102", if replay { "0" } else { "40" })
+        );
         match args[7].as_str() {
             "24" => model100_core::RamSize::KiB24,
             "32" => model100_core::RamSize::KiB32,
@@ -205,7 +356,7 @@ fn main() {
         m.reset();
     }
     let mut data = fs::read(&args[5]).unwrap();
-    let launch = if diagnostic {
+    let launch = if diagnostic || replay {
         args.get(8).map(String::as_str).unwrap_or("direct")
     } else {
         "direct"
@@ -218,19 +369,70 @@ fn main() {
                 import_basic(&mut m, "DEMO", &[7, 128, 1, 0, 0x80, 0, 0, 0]);
             }
             import_basic(&mut m, "TSWEEP", &data);
+            if gap {
+                assert!(replay && launch == "named" && args[7] == "32");
+                // Pad the BASIC file area to match the observed FBAE.
+                let mut pad = Vec::new();
+                let len = (39237 - 32769 - data.len() - 4) / 2;
+                for n in 1..=2u16 {
+                    pad.extend_from_slice(&(0x8001 + len as u16 * n).to_le_bytes());
+                    pad.extend_from_slice(&n.to_le_bytes());
+                    pad.push(0x8e); // REM
+                    pad.extend_from_slice(&vec![b'A'; len - 6]);
+                    pad.push(0);
+                }
+                pad.extend_from_slice(&[0, 0]);
+                import_basic(&mut m, "DEMO", &pad);
+                assert_eq!(word(&m, 0xfbae), 39237);
+                assert_eq!(word(&m, 39230), 0x4141);
+                debug::load_ram(&mut m, 39230, &[0, 0]).unwrap();
+            }
         }
         _ => panic!("expected direct, named or relocated"),
     };
     m.run_cycles(if crt { 40000000 } else { 5500000 });
+    if replay {
+        assert_ne!(launch, "direct", "LCD replay requires named or relocated");
+        key(&mut m, 5, 7); // Down from BASIC
+        key(&mut m, 5, 5); // Right to the first RAM program
+        if launch == "relocated" {
+            key(&mut m, 5, 5); // Skip DEMO
+        }
+    }
     key(&mut m, 6, 7);
-    m.run_cycles(2000000);
+    if replay {
+        if control {
+            // Stop at the initial CLEAR's delete call, then catch the
+            // ROM rewriting the terminator before any ML has loaded.
+            let limit = m.cycles() + 5_000_000;
+            for pc in [0x227a, 0x0604] {
+                while m.registers().pc != pc || (pc == 0x0604 && m.registers().h < 153) {
+                    m.step_instruction().unwrap();
+                    assert!(m.cycles() < limit, "missing ROM step {pc:04x}");
+                }
+                let r = m.registers();
+                assert_eq!(u16::from_be_bytes([r.h, r.l]), 39235);
+                if pc == 0x227a {
+                    assert_eq!(u16::from_be_bytes([r.b, r.c]), 2);
+                    assert_eq!(m.peek_memory(39237), 26);
+                } else {
+                    assert_eq!(m.peek_memory(39235), 26);
+                    m.step_instruction().unwrap();
+                    assert_ne!(m.peek_memory(39235), 26);
+                }
+            }
+        }
+        wait(&mut m, false);
+    } else {
+        m.run_cycles(2000000);
+    }
     if crt {
         line(&mut m, "screen 1");
         if args[2] == "80" {
             line(&mut m, "width 80");
         }
     }
-    if launch != "direct" {
+    if launch != "direct" && !replay {
         for &ch in b"run\"tsweep\"\r" {
             debug::load_ram(&mut m, key_count(tandy200), &[1, ch, 0]).unwrap();
             wait(&mut m, tandy200);
@@ -244,7 +446,7 @@ fn main() {
         .map(|l| (l.offset, l.next_offset))
         .collect();
     for (a, b) in links {
-        if diagnostic {
+        if diagnostic || replay {
             assert_eq!(
                 u16::from_le_bytes([data[a], data[a + 1]]),
                 0x8001 + b as u16,
@@ -286,6 +488,12 @@ fn main() {
     let title = m.clone();
     let title_screen = screen(&m, tandy200);
     check_program(&m, start, &data);
+    if replay {
+        if gap {
+            return directory_gap(&mut m, start, &data, control);
+        }
+        return lcd_replay(&title, start, &data);
+    }
     if diagnostic {
         return post_reveal_f8(&title, start, &data);
     }

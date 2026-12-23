@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = "src/TSWEEP.DO"
 VERSION = re.compile(
-    rb'^1 CLEAR:VE\$="(?P<version>([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(dev|alpha)\.([1-9][0-9]*))?)":CLS\r?$'
+    rb'^1 (?:CLEAR:)?VE\$="(?P<version>([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(dev|alpha)\.([1-9][0-9]*))?)":CLS\r?$'
 )
 
 
